@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dev Session Queue</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 1rem auto; max-width: 880px; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.05rem; margin-top: 1.6rem; border-bottom: 1px solid #8884; padding-bottom: .3rem; }
+  .bar { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+  .entry { border: 1px solid #8885; border-radius: 8px; padding: .6rem .8rem; margin: .5rem 0; background: #8881; }
+  .entry .title { font-weight: 600; }
+  .meta { font-size: .85rem; opacity: .75; }
+  .paused { opacity: .55; }
+  .badge { font-size: .72rem; border: 1px solid #8888; border-radius: 999px; padding: .05rem .5rem; margin-left: .4rem; }
+  button { cursor: pointer; margin-right: .3rem; }
+  .actions { margin-top: .4rem; }
+  .drag { cursor: grab; opacity: .6; margin-right: .4rem; }
+  .empty { opacity: .6; font-style: italic; }
+  input[type=number] { width: 3.5rem; }
+  .fail { color: #c0392b; }
+</style>
+</head>
+<body>
+<h1>Dev session queue</h1>
+<div class="bar">
+  <span>Target active sessions:
+    <input type="number" id="target" min="0" max="10">
+    <button id="save-target">Set</button>
+  </span>
+  <span>Daemon: <strong id="enabled-label"></strong>
+    <button id="toggle-enabled"></button>
+  </span>
+  <button id="refresh">Refresh</button>
+</div>
+
+<h2>Running</h2>
+<div id="running"></div>
+
+<h2>Queued</h2>
+<div id="queued"></div>
+
+<h2>Awaiting review</h2>
+<div id="awaiting"></div>
+
+<h2>Done</h2>
+<div id="done"></div>
+
+<script>
+const API_KEY = {{ api_key | tojson }};
+const HEADERS = {"x-api-key": API_KEY, "Content-Type": "application/json"};
+
+async function api(path, body) {
+  const opts = {headers: HEADERS};
+  if (body !== undefined) { opts.method = "POST"; opts.body = JSON.stringify(body); }
+  const r = await fetch(path, opts);
+  if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error || r.status); }
+  return r.json();
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function entryHtml(s, actions) {
+  const badges = [
+    s.external ? '<span class="badge">external</span>' : "",
+    s.paused ? '<span class="badge">paused</span>' : "",
+    s.state !== "queued" ? `<span class="badge">${esc(s.state)}</span>` : "",
+  ].join("");
+  const meta = [esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
+  const fail = s.fail_reason ? `<div class="fail">${esc(s.fail_reason)}</div>` : "";
+  return `<div class="title">${esc(s.title)}${badges}</div>
+          <div class="meta">${meta}</div>${fail}
+          <div class="actions">${actions || ""}</div>`;
+}
+
+function render(state) {
+  document.getElementById("target").value = state.target;
+  document.getElementById("enabled-label").textContent = state.enabled ? "enabled" : "disabled";
+  const tgl = document.getElementById("toggle-enabled");
+  tgl.textContent = state.enabled ? "Disable" : "Enable";
+  tgl.onclick = async () => { await api("api/config", {enabled: !state.enabled}); load(); };
+
+  const running = document.getElementById("running");
+  running.innerHTML = state.running.length
+    ? state.running.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
+    : '<div class="empty">Nothing running.</div>';
+
+  const queued = document.getElementById("queued");
+  if (!state.queued.length) {
+    queued.innerHTML = '<div class="empty">Queue is empty.</div>';
+  } else {
+    queued.innerHTML = state.queued.map(s => {
+      const actions = [
+        s.paused
+          ? `<button data-act="resume" data-id="${esc(s.id)}">Resume</button>`
+          : `<button data-act="pause" data-id="${esc(s.id)}">Pause</button>`,
+        `<button data-act="up" data-id="${esc(s.id)}">↑</button>`,
+        `<button data-act="down" data-id="${esc(s.id)}">↓</button>`,
+        `<button data-act="cancel" data-id="${esc(s.id)}">Cancel</button>`,
+      ].join("");
+      return `<div class="entry ${s.paused ? "paused" : ""}" draggable="true" data-id="${esc(s.id)}">
+        <span class="drag">⠿</span>${entryHtml(s, actions)}</div>`;
+    }).join("");
+    wireDrag(queued);
+  }
+
+  const awaiting = document.getElementById("awaiting");
+  awaiting.innerHTML = state.awaiting_review.length
+    ? state.awaiting_review.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
+    : '<div class="empty">Nothing awaiting review.</div>';
+
+  const done = document.getElementById("done");
+  done.innerHTML = state.done.length
+    ? state.done.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
+    : '<div class="empty">Nothing yet.</div>';
+
+  queued.querySelectorAll("button[data-act]").forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.dataset.id, act = btn.dataset.act;
+      try {
+        if (act === "up" || act === "down") await api(`api/sessions/${encodeURIComponent(id)}/move`, {direction: act});
+        else await api(`api/sessions/${encodeURIComponent(id)}/${act}`, {});
+      } catch (e) { alert(e.message); }
+      load();
+    };
+  });
+}
+
+function wireDrag(container) {
+  let dragId = null;
+  container.querySelectorAll(".entry").forEach(el => {
+    el.addEventListener("dragstart", () => { dragId = el.dataset.id; });
+    el.addEventListener("dragover", e => e.preventDefault());
+    el.addEventListener("drop", async e => {
+      e.preventDefault();
+      if (!dragId || dragId === el.dataset.id) return;
+      const ids = [...container.querySelectorAll(".entry")].map(x => x.dataset.id);
+      const from = ids.indexOf(dragId), to = ids.indexOf(el.dataset.id);
+      ids.splice(from, 1); ids.splice(to, 0, dragId);
+      await api("api/reorder", {order: ids});
+      load();
+    });
+  });
+}
+
+async function load() {
+  try { render(await api("api/state")); }
+  catch (e) { document.body.insertAdjacentHTML("beforeend", `<p class="fail">${esc(e.message)}</p>`); }
+}
+
+document.getElementById("save-target").onclick = async () => {
+  const v = parseInt(document.getElementById("target").value, 10);
+  await api("api/config", {target: v}); load();
+};
+document.getElementById("refresh").onclick = load;
+load();
+setInterval(load, 20000);
+</script>
+</body>
+</html>
