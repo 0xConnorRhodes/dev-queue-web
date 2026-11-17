@@ -16,6 +16,7 @@
   .paused { opacity: .55; }
   .badge { font-size: .72rem; border: 1px solid #8888; border-radius: 999px; padding: .05rem .5rem; margin-left: .4rem; }
   button { cursor: pointer; margin-right: .3rem; }
+  .movebtn { min-width: 3rem; min-height: 3rem; font-size: 1.25rem; line-height: 1; margin-right: .5rem; }
   .actions { margin-top: .4rem; }
   .drag { cursor: grab; opacity: .6; margin-right: .4rem; }
   .empty { opacity: .6; font-style: italic; }
@@ -99,8 +100,8 @@ function render(state) {
         s.paused
           ? `<button data-act="resume" data-id="${esc(s.id)}">Resume</button>`
           : `<button data-act="pause" data-id="${esc(s.id)}">Pause</button>`,
-        `<button data-act="up" data-id="${esc(s.id)}">↑</button>`,
-        `<button data-act="down" data-id="${esc(s.id)}">↓</button>`,
+        `<button class="movebtn" data-act="up" data-id="${esc(s.id)}">↑</button>`,
+        `<button class="movebtn" data-act="down" data-id="${esc(s.id)}">↓</button>`,
         `<button data-act="cancel" data-id="${esc(s.id)}">Cancel</button>`,
       ].join("");
       return `<div class="entry ${s.paused ? "paused" : ""}" draggable="true" data-id="${esc(s.id)}">
