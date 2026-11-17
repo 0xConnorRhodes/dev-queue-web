@@ -89,7 +89,7 @@ def state():
         "queued": queued,
         "running": running,
         "awaiting_review": awaiting,
-        "finished": queuelib.finished_sorted(sessions)[:30],
+        "history": queuelib.history_sorted(sessions)[:30],
         "done": done[:20],
     })
 

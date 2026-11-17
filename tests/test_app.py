@@ -127,17 +127,19 @@ def test_set_target(client):
     assert r.status_code == 400
 
 
-def test_state_finished_section(client):
-    # c is running but finished once before (a follow-up restarted
-    # it); d is finished and awaiting review. Both belong in the
-    # Finished history, newest finish first.
+def test_state_history_section(client):
+    # Run history lists every session with a recorded run outcome,
+    # completed or failed, whatever its current state, newest last
+    # outcome first, with the full outcome list attached.
     client.fake.docs["c"]["finishes"] = [
-        {"at": "2026-11-17T18:35:09Z", "outcome": "finished"}]
-    client.fake.docs["c"]["finished_at"] = "2026-11-17T18:35:09Z"
+        {"at": "2026-11-17T18:35:09Z", "outcome": "finished"},
+        {"at": "2026-11-17T20:13:52Z", "outcome": "failed"}]
+    client.fake.docs["c"]["finished_at"] = "2026-11-17T20:13:52Z"
     client.fake.docs["d"]["finishes"] = [
         {"at": "2026-11-17T19:00:00Z", "outcome": "finished"}]
     client.fake.docs["d"]["finished_at"] = "2026-11-17T19:00:00Z"
     body = client.get("/api/state", headers=KEY).get_json()
-    assert [x["id"] for x in body["finished"]] == ["d", "c"]
-    assert body["finished"][1]["finish_count"] == 1
-    assert body["finished"][1]["last_finish"]["outcome"] == "finished"
+    assert [x["id"] for x in body["history"]] == ["c", "d"]
+    assert body["history"][0]["finish_count"] == 2
+    assert [f["outcome"] for f in body["history"][0]["finishes"]] == [
+        "finished", "failed"]

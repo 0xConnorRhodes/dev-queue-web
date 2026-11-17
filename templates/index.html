@@ -25,6 +25,9 @@
 </head>
 <body>
 <h1>Dev session queue</h1>
+<p class="meta">Awaiting review: a run ended and its chat has not closed the record yet.
+Done: reviewed and closed. Run history: every completed or failed run, newest first.
+A failed session keeps its queue slot until it resumes at the quota reset or is closed.</p>
 <div class="bar">
   <span>Target active sessions:
     <input type="number" id="target" min="0" max="10">
@@ -45,8 +48,8 @@
 <h2>Awaiting review</h2>
 <div id="awaiting"></div>
 
-<h2>Finished</h2>
-<div id="finished"></div>
+<h2>Run history</h2>
+<div id="history"></div>
 
 <h2>Done</h2>
 <div id="done"></div>
@@ -75,9 +78,9 @@ function entryHtml(s, actions) {
   ].join("");
   const meta = [esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
   const fail = s.fail_reason ? `<div class="fail">${esc(s.fail_reason)}</div>` : "";
-  const fin = s.last_finish
-    ? `<div class="meta">finished ${esc(s.last_finish.at)} (${esc(s.last_finish.outcome)})${s.finish_count > 1 ? " · " + s.finish_count + " finishes" : ""}</div>`
-    : "";
+  const verbs = {finished: "completed", failed: "failed", quota_paused: "quota paused"};
+  const fin = (s.finishes || []).slice(-4).reverse().map(f =>
+    `<div class="meta">${esc(verbs[f.outcome] || f.outcome)} ${esc(f.at)}</div>`).join("");
   return `<div class="title">${esc(s.title)}${badges}</div>
           <div class="meta">${meta}</div>${fin}${fail}
           <div class="actions">${actions || ""}</div>`;
@@ -119,10 +122,10 @@ function render(state) {
     ? state.awaiting_review.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
     : '<div class="empty">Nothing awaiting review.</div>';
 
-  const finished = document.getElementById("finished");
-  finished.innerHTML = (state.finished || []).length
-    ? state.finished.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
-    : '<div class="empty">No session has finished yet.</div>';
+  const history = document.getElementById("history");
+  history.innerHTML = (state.history || []).length
+    ? state.history.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
+    : '<div class="empty">No completed or failed runs yet.</div>';
 
   const done = document.getElementById("done");
   done.innerHTML = state.done.length
