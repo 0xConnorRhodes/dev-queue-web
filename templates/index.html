@@ -45,6 +45,9 @@
 <h2>Awaiting review</h2>
 <div id="awaiting"></div>
 
+<h2>Finished</h2>
+<div id="finished"></div>
+
 <h2>Done</h2>
 <div id="done"></div>
 
@@ -72,8 +75,11 @@ function entryHtml(s, actions) {
   ].join("");
   const meta = [esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
   const fail = s.fail_reason ? `<div class="fail">${esc(s.fail_reason)}</div>` : "";
+  const fin = s.last_finish
+    ? `<div class="meta">finished ${esc(s.last_finish.at)} (${esc(s.last_finish.outcome)})${s.finish_count > 1 ? " · " + s.finish_count + " finishes" : ""}</div>`
+    : "";
   return `<div class="title">${esc(s.title)}${badges}</div>
-          <div class="meta">${meta}</div>${fail}
+          <div class="meta">${meta}</div>${fin}${fail}
           <div class="actions">${actions || ""}</div>`;
 }
 
@@ -112,6 +118,11 @@ function render(state) {
   awaiting.innerHTML = state.awaiting_review.length
     ? state.awaiting_review.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
     : '<div class="empty">Nothing awaiting review.</div>';
+
+  const finished = document.getElementById("finished");
+  finished.innerHTML = (state.finished || []).length
+    ? state.finished.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
+    : '<div class="empty">No session has finished yet.</div>';
 
   const done = document.getElementById("done");
   done.innerHTML = state.done.length

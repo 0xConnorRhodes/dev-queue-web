@@ -125,3 +125,19 @@ def test_set_target(client):
     assert r.status_code == 200 and r.get_json()["target"] == 5
     r = client.post("/api/config", headers=KEY, json={"target": 99})
     assert r.status_code == 400
+
+
+def test_state_finished_section(client):
+    # c is running but finished once before (a follow-up restarted
+    # it); d is finished and awaiting review. Both belong in the
+    # Finished history, newest finish first.
+    client.fake.docs["c"]["finishes"] = [
+        {"at": "2026-11-17T18:35:09Z", "outcome": "finished"}]
+    client.fake.docs["c"]["finished_at"] = "2026-11-17T18:35:09Z"
+    client.fake.docs["d"]["finishes"] = [
+        {"at": "2026-11-17T19:00:00Z", "outcome": "finished"}]
+    client.fake.docs["d"]["finished_at"] = "2026-11-17T19:00:00Z"
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert [x["id"] for x in body["finished"]] == ["d", "c"]
+    assert body["finished"][1]["finish_count"] == 1
+    assert body["finished"][1]["last_finish"]["outcome"] == "finished"

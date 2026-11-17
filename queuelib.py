@@ -13,6 +13,12 @@ ACTIVE_STATES = ("launching", "running", "quota_paused")
 
 def clean(doc):
     """Shape a session doc for the UI."""
+    finishes = doc.get("finishes") or []
+    last_finish = finishes[-1] if finishes else None
+    if last_finish is None and doc.get("finished_at"):
+        # Records written before finish history existed.
+        last_finish = {"at": doc["finished_at"],
+                       "outcome": doc.get("state", "")}
     return {
         "id": doc.get("_id"),
         "title": doc.get("title", ""),
@@ -30,7 +36,22 @@ def clean(doc):
         "launched_at": doc.get("launched_at"),
         "finished_at": doc.get("finished_at"),
         "fail_reason": doc.get("fail_reason"),
+        "finish_count": len(finishes) if finishes else
+                        (1 if last_finish else 0),
+        "last_finish": last_finish,
     }
+
+
+def finished_sorted(cleaned):
+    """Sessions that have finished at least once, newest finish first.
+
+    Includes sessions that are running again after a follow-up and
+    sessions already closed: the Finished section is a history, not
+    a work list.
+    """
+    done = [s for s in cleaned if s.get("last_finish")]
+    done.sort(key=lambda s: s["last_finish"]["at"], reverse=True)
+    return done
 
 
 def queued_sorted(sessions):
