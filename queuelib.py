@@ -19,6 +19,7 @@ def clean(doc):
         # Records written before finish history existed.
         last_finish = {"at": doc["finished_at"],
                        "outcome": doc.get("state", "")}
+    section, sublabel = display_status(doc)
     return {
         "id": doc.get("_id"),
         "title": doc.get("title", ""),
@@ -41,18 +42,63 @@ def clean(doc):
         "last_finish": last_finish,
         "finishes": finishes if finishes else
                     ([last_finish] if last_finish else []),
+        "display_section": section,
+        "display_label": sublabel,
     }
 
 
 def history_sorted(cleaned):
     """Sessions with at least one recorded run outcome, newest last
-    outcome first. This is the Run history section: a record of
-    completed and failed runs, whatever the session's current
-    state.
+    outcome first. Kept for the record data; the page no longer has
+    a history section (the owner's standard shows one current status
+    per session, and settled sessions not at all).
     """
     done = [s for s in cleaned if s.get("last_finish")]
     done.sort(key=lambda s: s["last_finish"]["at"], reverse=True)
     return done
+
+
+THREAD_WORKING = ("running", "waiting")
+THREAD_DONE = ("completed", "idle", "interrupted")
+
+
+def display_status(doc):
+    """The one status the web UI shows for a session.
+
+    the owner's standard: the page is a superset of what T3 shows,
+    plus the queue. A session has a single current status. Running
+    covers both a session actively working and a session failed on
+    the token wall waiting for the reset, because its work is not
+    done and it will resume. Finished means the work is complete.
+    A session whose thread is settled in T3 is not shown at all.
+
+    Returns (section, sublabel): section is "queued", "running",
+    "finished", or "hidden".
+    """
+    if doc.get("thread_settled"):
+        return ("hidden", "")
+    state = doc.get("state")
+    if state == "cancelled":
+        return ("hidden", "")
+    if not doc.get("thread_id"):
+        if state in ("queued", "launching"):
+            return ("queued", "")
+        return ("hidden", "")
+    if state == "quota_paused":
+        return ("running", "waiting for token reset")
+    ts = doc.get("thread_status")
+    if ts == "failed":
+        return ("running", "waiting for token reset")
+    if ts in THREAD_WORKING:
+        return ("running", "working")
+    if ts in THREAD_DONE:
+        return ("finished", "")
+    # No mirrored thread status yet: fall back to the record state.
+    if state == "failed":
+        return ("running", "waiting for token reset")
+    if state == "running":
+        return ("running", "working")
+    return ("finished", "")
 
 
 def queued_sorted(sessions):

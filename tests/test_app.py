@@ -72,8 +72,8 @@ def client(monkeypatch):
          "enabled": False, "_rev": "1-x"},
         sess("a", position=10),
         sess("b", position=20, paused=True),
-        sess("c", state="running", position=0),
-        sess("d", state="finished", position=0),
+        sess("c", state="running", position=0, thread_id="t-c"),
+        sess("d", state="finished", position=0, thread_id="t-d"),
     ]
     fake = FakeDB(docs)
     monkeypatch.setattr(app_module, "_db", lambda: fake)
@@ -95,7 +95,39 @@ def test_state_shape(client):
     assert body["target"] == 3
     assert [s["id"] for s in body["queued"]] == ["a", "b"]
     assert [s["id"] for s in body["running"]] == ["c"]
-    assert [s["id"] for s in body["awaiting_review"]] == ["d"]
+    assert [s["id"] for s in body["finished"]] == ["d"]
+
+
+def test_display_status_standard():
+    # the owner's standard: one current status per session; a session
+    # failed on the token wall is still running; settled is hidden.
+    base = {"thread_id": "t", "state": "running"}
+    assert queuelib.display_status(
+        {**base, "thread_settled": True}) == ("hidden", "")
+    assert queuelib.display_status(
+        {"state": "cancelled", "thread_id": "t"}) == ("hidden", "")
+    assert queuelib.display_status(
+        {"state": "queued"}) == ("queued", "")
+    assert queuelib.display_status(
+        {**base, "thread_status": "failed"}) == (
+            "running", "waiting for token reset")
+    assert queuelib.display_status(
+        {**base, "thread_status": "running"}) == ("running", "working")
+    assert queuelib.display_status(
+        {**base, "thread_status": "completed"}) == ("finished", "")
+    # A closed record follows its thread: failed thread, still
+    # running; completed thread, finished.
+    assert queuelib.display_status(
+        {"state": "closed", "thread_id": "t",
+         "thread_status": "failed"}) == (
+             "running", "waiting for token reset")
+    assert queuelib.display_status(
+        {"state": "closed", "thread_id": "t",
+         "thread_status": "completed"}) == ("finished", "")
+    assert queuelib.display_status(
+        {"state": "quota_paused", "thread_id": "t",
+         "thread_status": "failed"}) == (
+             "running", "waiting for token reset")
 
 
 def test_pause_resume_cancel(client):
@@ -127,19 +159,16 @@ def test_set_target(client):
     assert r.status_code == 400
 
 
-def test_state_history_section(client):
-    # Run history lists every session with a recorded run outcome,
-    # completed or failed, whatever its current state, newest last
-    # outcome first, with the full outcome list attached.
-    client.fake.docs["c"]["finishes"] = [
-        {"at": "2026-11-17T18:35:09Z", "outcome": "finished"},
-        {"at": "2026-11-17T20:13:52Z", "outcome": "failed"}]
-    client.fake.docs["c"]["finished_at"] = "2026-11-17T20:13:52Z"
-    client.fake.docs["d"]["finishes"] = [
-        {"at": "2026-11-17T19:00:00Z", "outcome": "finished"}]
-    client.fake.docs["d"]["finished_at"] = "2026-11-17T19:00:00Z"
+def test_state_failed_thread_shows_running(client):
+    # A session whose thread failed on the token wall shows under
+    # Running with the waiting-for-reset label, even after its
+    # record was closed, until the thread settles.
+    client.fake.docs["e"] = sess(
+        "e", state="closed", position=0, thread_id="t-e",
+        thread_status="failed", thread_settled=False)
     body = client.get("/api/state", headers=KEY).get_json()
-    assert [x["id"] for x in body["history"]] == ["c", "d"]
-    assert body["history"][0]["finish_count"] == 2
-    assert [f["outcome"] for f in body["history"][0]["finishes"]] == [
-        "finished", "failed"]
+    running = {s["id"]: s for s in body["running"]}
+    assert running["e"]["display_label"] == "waiting for token reset"
+    client.fake.docs["e"]["thread_settled"] = True
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert all(s["id"] != "e" for s in body["running"])

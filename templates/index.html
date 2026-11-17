@@ -25,9 +25,9 @@
 </head>
 <body>
 <h1>Dev session queue</h1>
-<p class="meta">Awaiting review: a run ended and its chat has not closed the record yet.
-Done: reviewed and closed. Run history: every completed or failed run, newest first.
-A failed session keeps its queue slot until it resumes at the quota reset or is closed.</p>
+<p class="meta">Running includes sessions waiting for the token reset: their work is not
+done and they resume at the reset, so they keep their queue slot. Finished means the
+work is complete. Settled sessions are not shown.</p>
 <div class="bar">
   <span>Target active sessions:
     <input type="number" id="target" min="0" max="10">
@@ -45,14 +45,8 @@ A failed session keeps its queue slot until it resumes at the quota reset or is 
 <h2>Queued</h2>
 <div id="queued"></div>
 
-<h2>Awaiting review</h2>
-<div id="awaiting"></div>
-
-<h2>Run history</h2>
-<div id="history"></div>
-
-<h2>Done</h2>
-<div id="done"></div>
+<h2>Finished</h2>
+<div id="finished"></div>
 
 <script>
 const API_KEY = {{ api_key | tojson }};
@@ -74,15 +68,13 @@ function entryHtml(s, actions) {
   const badges = [
     s.external ? '<span class="badge">external</span>' : "",
     s.paused ? '<span class="badge">paused</span>' : "",
-    s.state !== "queued" ? `<span class="badge">${esc(s.state)}</span>` : "",
+    s.display_label ? `<span class="badge">${esc(s.display_label)}</span>` : "",
   ].join("");
   const meta = [esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
-  const fail = s.fail_reason ? `<div class="fail">${esc(s.fail_reason)}</div>` : "";
-  const verbs = {finished: "completed", failed: "failed", quota_paused: "quota paused"};
-  const fin = (s.finishes || []).slice(-4).reverse().map(f =>
-    `<div class="meta">${esc(verbs[f.outcome] || f.outcome)} ${esc(f.at)}</div>`).join("");
+  const fin = (s.display_section === "finished" && s.finished_at)
+    ? `<div class="meta">completed ${esc(s.finished_at)}</div>` : "";
   return `<div class="title">${esc(s.title)}${badges}</div>
-          <div class="meta">${meta}</div>${fin}${fail}
+          <div class="meta">${meta}</div>${fin}
           <div class="actions">${actions || ""}</div>`;
 }
 
@@ -117,20 +109,10 @@ function render(state) {
     wireDrag(queued);
   }
 
-  const awaiting = document.getElementById("awaiting");
-  awaiting.innerHTML = state.awaiting_review.length
-    ? state.awaiting_review.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
-    : '<div class="empty">Nothing awaiting review.</div>';
-
-  const history = document.getElementById("history");
-  history.innerHTML = (state.history || []).length
-    ? state.history.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
-    : '<div class="empty">No completed or failed runs yet.</div>';
-
-  const done = document.getElementById("done");
-  done.innerHTML = state.done.length
-    ? state.done.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
-    : '<div class="empty">Nothing yet.</div>';
+  const finished = document.getElementById("finished");
+  finished.innerHTML = (state.finished || []).length
+    ? state.finished.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
+    : '<div class="empty">Nothing finished.</div>';
 
   queued.querySelectorAll("button[data-act]").forEach(btn => {
     btn.onclick = async () => {

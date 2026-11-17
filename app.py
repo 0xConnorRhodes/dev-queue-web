@@ -78,19 +78,18 @@ def state():
     queued = sorted((s for s in sessions if s["state"] == "queued"),
                     key=lambda s: s["position"])
     running = [s for s in sessions
-               if s["state"] in queuelib.ACTIVE_STATES]
-    awaiting = [s for s in sessions if s["state"] in ("finished",
-                                                      "failed")]
-    done = [s for s in sessions if s["state"] in ("closed", "cancelled")]
-    done.sort(key=lambda s: s.get("finished_at") or "", reverse=True)
+               if s["display_section"] == "running"]
+    running.sort(key=lambda s: s.get("launched_at") or "")
+    finished = [s for s in sessions
+                if s["display_section"] == "finished"]
+    finished.sort(key=lambda s: s.get("finished_at") or "",
+                  reverse=True)
     return jsonify({
         "target": cfg.get("target", 3),
         "enabled": bool(cfg.get("enabled")),
         "queued": queued,
         "running": running,
-        "awaiting_review": awaiting,
-        "history": queuelib.history_sorted(sessions)[:30],
-        "done": done[:20],
+        "finished": finished,
     })
 
 
