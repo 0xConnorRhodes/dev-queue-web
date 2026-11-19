@@ -84,12 +84,15 @@ def state():
                 if s["display_section"] == "finished"]
     finished.sort(key=lambda s: s.get("finished_at") or "",
                   reverse=True)
+    reset = queuelib.token_reset(sessions)
     return jsonify({
         "target": cfg.get("target", 3),
         "enabled": bool(cfg.get("enabled")),
         "queued": queued,
         "running": running,
         "finished": finished,
+        "token_reset": queuelib.format_token_reset(reset)
+                       if reset else None,
     })
 
 

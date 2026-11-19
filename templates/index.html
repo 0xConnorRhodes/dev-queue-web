@@ -23,6 +23,8 @@
   .empty { opacity: .6; font-style: italic; }
   input[type=number] { width: 3.5rem; }
   .fail { color: #c0392b; }
+  .notice { border: 1px solid #b8860b; border-radius: 8px; padding: .5rem .8rem;
+            margin: .6rem 0; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -30,6 +32,7 @@
 <p class="meta">Running includes sessions waiting for the token reset: their work is not
 done and they resume at the reset, so they keep their queue slot. Finished means the
 work is complete. Settled sessions are not shown.</p>
+<div id="token-reset" class="notice" hidden></div>
 <div class="bar">
   <span>Target active sessions:
     <input type="number" id="target" min="0" max="10">
@@ -86,6 +89,10 @@ function render(state) {
   const tgl = document.getElementById("toggle-enabled");
   tgl.textContent = state.enabled ? "Disable" : "Enable";
   tgl.onclick = async () => { await api("api/config", {enabled: !state.enabled}); load(); };
+
+  const notice = document.getElementById("token-reset");
+  notice.hidden = !state.token_reset;
+  notice.textContent = state.token_reset || "";
 
   const running = document.getElementById("running");
   running.innerHTML = state.running.length

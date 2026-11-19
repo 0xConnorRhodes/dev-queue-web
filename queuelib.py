@@ -36,6 +36,7 @@ def clean(doc):
         "created_at": doc.get("created_at", ""),
         "launched_at": doc.get("launched_at"),
         "finished_at": doc.get("finished_at"),
+        "quota_reset_at": doc.get("quota_reset_at"),
         "fail_reason": doc.get("fail_reason"),
         "finish_count": len(finishes) if finishes else
                         (1 if last_finish else 0),
@@ -154,6 +155,44 @@ def display_status(doc, now_ts=None):
     if state == "running":
         return ("running", "working")
     return ("finished", "")
+
+
+QUEUE_TZ = "UTC"
+
+
+def token_reset(sessions):
+    """The soonest stored token reset among sessions genuinely
+    waiting on tokens, or None.
+
+    "Genuinely waiting" is display_status's own verdict: a session
+    under Running labelled "waiting for token reset". That keeps the
+    banner in lockstep with resume_pending and its daemon twin
+    (thread_holds_slot): closed records with a pending resume count,
+    dead failed threads do not, and no stale reset survives its
+    session. Only a stored quota_reset_at is ever shown — never a
+    computed estimate — so a daemon-managed wait whose reset is not
+    yet stored contributes no time. Returns an aware UTC datetime.
+    """
+    resets = []
+    for s in sessions:
+        if (s.get("display_section") == "running"
+                and s.get("display_label") == "waiting for token reset"):
+            reset = _parse_iso(s.get("quota_reset_at"))
+            if reset is not None:
+                resets.append(reset)
+    if not resets:
+        return None
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(min(resets), timezone.utc)
+
+
+def format_token_reset(dt):
+    """An aware datetime in the queue's configured local time."""
+    from zoneinfo import ZoneInfo
+    local = dt.astimezone(ZoneInfo(QUEUE_TZ))
+    # %-I strips the leading zero on 12-hour time (Linux strftime).
+    stamp = local.strftime("%a %b %-d, %-I:%M %p %Z")
+    return f"Tokens reset at {stamp}"
 
 
 def queued_sorted(sessions):

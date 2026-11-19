@@ -100,6 +100,7 @@ def test_state_shape(client):
 
 NOW = queuelib._parse_iso("2026-11-19T12:00:00Z")
 FUTURE_RESET = "2026-11-19T13:00:00Z"
+FUTURE_RESET_2027 = "2027-01-15T20:26:07Z"
 # The 2026-11-18 quota wall reset, a day before NOW.
 PAST_RESET = "2026-11-18T03:53:42Z"
 
@@ -232,3 +233,108 @@ def test_state_dead_failed_thread_shows_finished(client):
     assert all(s["id"] != "e" for s in body["running"])
     finished = {s["id"]: s for s in body["finished"]}
     assert finished["e"]["display_label"] == "failed"
+
+
+# ------------------------------------------------------------ banner
+
+
+def waiting(_id, reset=None, **kw):
+    # A session the daemon genuinely holds as waiting for the
+    # token reset (record still open or resume still pending).
+    return sess(_id, state="quota_paused", position=0, thread_id="t-" + _id,
+                thread_status="failed", quota_reset_at=reset, **kw)
+
+
+def test_token_reset_soonest_of_waiting_sessions():
+    # Two sessions waiting on different resets: the banner shows
+    # the soonest stored reset, not the first one seen.
+    sessions = [
+        queuelib.clean(waiting("a", "2027-01-15T23:30:00Z")),
+        queuelib.clean(waiting("b", "2027-01-15T20:26:07Z")),
+    ]
+    assert queuelib.token_reset(
+        sessions).timestamp() == queuelib._parse_iso(
+            "2027-01-15T20:26:07Z")
+
+
+def test_token_reset_is_stored_time_in_queue_local_time():
+    # The stored reset, converted to America/Chicago and clearly
+    # labelled. November is CST (UTC-6); July is CDT (UTC-5).
+    from datetime import datetime, timezone
+    assert queuelib.format_token_reset(datetime.fromtimestamp(
+        queuelib._parse_iso("2026-11-19T20:26:07Z"), timezone.utc)) == \
+        "Tokens reset at Thu Nov 19, 2:26 PM CST"
+    assert queuelib.format_token_reset(datetime.fromtimestamp(
+        queuelib._parse_iso("2026-07-01T18:00:00Z"), timezone.utc)) == \
+        "Tokens reset at Wed Jul 1, 1:00 PM CDT"
+
+
+def test_token_reset_none_when_nothing_waiting():
+    # Working, finished, settled, queued: none of these wait on
+    # tokens, so no banner time at all.
+    sessions = [
+        queuelib.clean(sess("a", position=10)),
+        queuelib.clean(sess("w", state="running", thread_id="t-w",
+                            thread_status="running")),
+        queuelib.clean(sess("f", state="finished", thread_id="t-f",
+                            thread_status="completed")),
+    ]
+    assert queuelib.token_reset(sessions) is None
+
+
+def test_token_reset_dead_failed_thread_is_not_waiting():
+    # Regression, 2026-11-19: a closed record past its stored reset
+    # is a dead failed thread — not waiting — so it must not feed
+    # the banner, not even through its duplicate record.
+    sessions = [
+        queuelib.clean({"_id": "d1", "type": "session", "title": "d1",
+                        "env": "host-b", "state": "closed",
+                        "thread_id": "t", "thread_status": "failed",
+                        "quota_blocked": True,
+                        "quota_reset_at": PAST_RESET}),
+        queuelib.clean({"_id": "d2", "type": "session", "title": "d2",
+                        "env": "host-b", "state": "closed",
+                        "thread_id": "t", "thread_status": "failed",
+                        "quota_reset_at": None,
+                        "finished_at": "2026-11-18T15:58:21Z"}),
+    ]
+    assert queuelib.token_reset(sessions) is None
+
+
+def test_token_reset_closed_record_pending_counts():
+    # A closed record whose resume is genuinely pending (stored
+    # reset still ahead) IS waiting: the banner shows its reset.
+    sessions = [queuelib.clean(
+        {"_id": "c", "type": "session", "title": "c", "env": "host-b",
+         "state": "closed", "thread_id": "t", "thread_status": "failed",
+         "quota_reset_at": FUTURE_RESET_2027})]
+    assert queuelib.token_reset(
+        sessions).timestamp() == queuelib._parse_iso(FUTURE_RESET_2027)
+
+
+def test_token_reset_needs_a_stored_time():
+    # A waiting session the daemon has not stored a reset for yet
+    # contributes no time; only another waiter's stored reset does.
+    no_reset = waiting("x")
+    assert queuelib.token_reset([queuelib.clean(no_reset)]) is None
+    both = [queuelib.clean(no_reset),
+            queuelib.clean(waiting("y", "2027-01-15T21:30:00Z"))]
+    assert queuelib.token_reset(
+        both).timestamp() == queuelib._parse_iso(
+            "2027-01-15T21:30:00Z")
+
+
+def test_state_banner_in_api(client):
+    # The soonest stored reset reaches the page as the banner text,
+    # and disappears once nothing waits on tokens.
+    client.fake.docs["e"] = waiting(
+        "e", "2027-01-15T23:00:00Z", thread_settled=False)
+    client.fake.docs["g"] = waiting(
+        "g", "2027-01-15T20:26:07Z", thread_settled=False)
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert body["token_reset"] == "Tokens reset at Fri Jan 15, 2:26 PM CST"
+    client.fake.docs["e"]["state"] = "closed"
+    client.fake.docs["e"]["quota_reset_at"] = PAST_RESET
+    del client.fake.docs["g"]
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert body["token_reset"] is None
