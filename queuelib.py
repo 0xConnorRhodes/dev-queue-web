@@ -61,8 +61,53 @@ def history_sorted(cleaned):
 THREAD_WORKING = ("running", "waiting")
 THREAD_DONE = ("completed", "idle", "interrupted")
 
+# A failed thread is "waiting for token reset" only while its
+# resume is genuinely pending, mirroring the daemon's
+# thread_holds_slot bound (the queue daemon): until the quota reset
+# stored on the record plus a grace window, or, with no stored
+# reset, a bounded window after the failure. Past that the thread
+# is dead (Pi exits 30 minutes after a failed run and the daemon's
+# post-reset follow-up has had its chance), so the session is
+# finished, as failed, and must not show as waiting forever. The
+# unbounded version of this rule showed one dead thread as two
+# sessions "waiting for token reset" for a day (2026-11-19).
+RESUME_GRACE_SECS = 60 * 60
+FAILED_UNKNOWN_HOLD_SECS = 6 * 60 * 60
 
-def display_status(doc):
+
+def _parse_iso(s):
+    if not s:
+        return None
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(
+            s.replace("Z", "+00:00")).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+def resume_pending(doc, now_ts=None):
+    """Whether a failed session's token-reset resume is pending."""
+    import time
+    if now_ts is None:
+        now_ts = time.time()
+    reset = _parse_iso(doc.get("quota_reset_at"))
+    if reset is not None:
+        return now_ts <= reset + RESUME_GRACE_SECS
+    if doc.get("state") == "quota_paused" or doc.get("quota_blocked"):
+        # The daemon is actively managing this wait and stores the
+        # reset when it processes the record.
+        return True
+    # No stored reset and no daemon-managed wait: a fresh failure
+    # may still be inside its resume window; an old one is dead.
+    last = _parse_iso(doc.get("finished_at")) or _parse_iso(
+        doc.get("updated_at"))
+    if last is not None:
+        return now_ts - last <= FAILED_UNKNOWN_HOLD_SECS
+    return False
+
+
+def display_status(doc, now_ts=None):
     """The one status the web UI shows for a session.
 
     the owner's standard: the page is a superset of what T3 shows,
@@ -71,6 +116,10 @@ def display_status(doc):
     the token wall waiting for the reset, because its work is not
     done and it will resume. Finished means the work is complete.
     A session whose thread is settled in T3 is not shown at all.
+
+    A failed thread counts as waiting for the reset only while
+    that resume is genuinely pending (see resume_pending); a dead
+    failed thread shows as finished, with sublabel "failed".
 
     Returns (section, sublabel): section is "queued", "running",
     "finished", or "hidden".
@@ -85,17 +134,23 @@ def display_status(doc):
             return ("queued", "")
         return ("hidden", "")
     if state == "quota_paused":
-        return ("running", "waiting for token reset")
+        if resume_pending(doc, now_ts):
+            return ("running", "waiting for token reset")
+        return ("finished", "failed")
     ts = doc.get("thread_status")
     if ts == "failed":
-        return ("running", "waiting for token reset")
+        if resume_pending(doc, now_ts):
+            return ("running", "waiting for token reset")
+        return ("finished", "failed")
     if ts in THREAD_WORKING:
         return ("running", "working")
     if ts in THREAD_DONE:
         return ("finished", "")
     # No mirrored thread status yet: fall back to the record state.
     if state == "failed":
-        return ("running", "waiting for token reset")
+        if resume_pending(doc, now_ts):
+            return ("running", "waiting for token reset")
+        return ("finished", "failed")
     if state == "running":
         return ("running", "working")
     return ("finished", "")

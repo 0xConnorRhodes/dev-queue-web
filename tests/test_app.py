@@ -98,9 +98,16 @@ def test_state_shape(client):
     assert [s["id"] for s in body["finished"]] == ["d"]
 
 
+NOW = queuelib._parse_iso("2026-11-19T12:00:00Z")
+FUTURE_RESET = "2026-11-19T13:00:00Z"
+# The 2026-11-18 quota wall reset, a day before NOW.
+PAST_RESET = "2026-11-18T03:53:42Z"
+
+
 def test_display_status_standard():
     # the owner's standard: one current status per session; a session
-    # failed on the token wall is still running; settled is hidden.
+    # failed on the token wall is still running while its resume
+    # is genuinely pending; settled is hidden.
     base = {"thread_id": "t", "state": "running"}
     assert queuelib.display_status(
         {**base, "thread_settled": True}) == ("hidden", "")
@@ -109,24 +116,58 @@ def test_display_status_standard():
     assert queuelib.display_status(
         {"state": "queued"}) == ("queued", "")
     assert queuelib.display_status(
-        {**base, "thread_status": "failed"}) == (
+        {**base, "thread_status": "failed",
+         "quota_reset_at": FUTURE_RESET}, NOW) == (
             "running", "waiting for token reset")
     assert queuelib.display_status(
         {**base, "thread_status": "running"}) == ("running", "working")
     assert queuelib.display_status(
         {**base, "thread_status": "completed"}) == ("finished", "")
-    # A closed record follows its thread: failed thread, still
-    # running; completed thread, finished.
+    # A closed record follows its thread while the resume is
+    # pending: failed thread, still running.
     assert queuelib.display_status(
         {"state": "closed", "thread_id": "t",
-         "thread_status": "failed"}) == (
+         "thread_status": "failed",
+         "quota_reset_at": FUTURE_RESET}, NOW) == (
              "running", "waiting for token reset")
     assert queuelib.display_status(
         {"state": "closed", "thread_id": "t",
          "thread_status": "completed"}) == ("finished", "")
     assert queuelib.display_status(
         {"state": "quota_paused", "thread_id": "t",
-         "thread_status": "failed"}) == (
+         "thread_status": "failed",
+         "quota_reset_at": FUTURE_RESET}, NOW) == (
+             "running", "waiting for token reset")
+
+
+def test_display_status_dead_failed_thread_is_finished():
+    # Regression, 2026-11-19: one dead failed thread (reset a day
+    # past, Pi long gone) showed as TWO sessions "waiting for
+    # token reset" because two closed records point at it, and the
+    # rule labelled any failed thread as waiting forever. A dead
+    # failed thread is finished, as failed.
+    for doc in (
+            # Closed record carrying the stored reset.
+            {"state": "closed", "thread_id": "t",
+             "thread_status": "failed", "quota_blocked": True,
+             "quota_reset_at": PAST_RESET},
+            # Its duplicate closed record: no reset, old finish.
+            {"state": "closed", "thread_id": "t",
+             "thread_status": "failed", "quota_blocked": None,
+             "quota_reset_at": None,
+             "finished_at": "2026-11-18T15:58:21Z"},
+            # A quota_paused record whose reset is long past: the
+            # daemon's backstop had its chance; it is not waiting.
+            {"state": "quota_paused", "thread_id": "t",
+             "thread_status": "failed",
+             "quota_reset_at": PAST_RESET}):
+        assert queuelib.display_status(doc, NOW) == (
+            "finished", "failed")
+    # Within the grace window after the reset it is still waiting.
+    assert queuelib.display_status(
+        {"state": "closed", "thread_id": "t",
+         "thread_status": "failed",
+         "quota_reset_at": "2026-11-19T11:30:00Z"}, NOW) == (
              "running", "waiting for token reset")
 
 
@@ -162,13 +203,32 @@ def test_set_target(client):
 def test_state_failed_thread_shows_running(client):
     # A session whose thread failed on the token wall shows under
     # Running with the waiting-for-reset label, even after its
-    # record was closed, until the thread settles.
+    # record was closed, while its resume is genuinely pending
+    # (stored reset still ahead), until the thread settles.
+    from datetime import datetime, timedelta, timezone
+    future_reset = (datetime.now(timezone.utc)
+                    + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     client.fake.docs["e"] = sess(
         "e", state="closed", position=0, thread_id="t-e",
-        thread_status="failed", thread_settled=False)
+        thread_status="failed", thread_settled=False,
+        quota_blocked=True, quota_reset_at=future_reset)
     body = client.get("/api/state", headers=KEY).get_json()
     running = {s["id"]: s for s in body["running"]}
     assert running["e"]["display_label"] == "waiting for token reset"
     client.fake.docs["e"]["thread_settled"] = True
     body = client.get("/api/state", headers=KEY).get_json()
     assert all(s["id"] != "e" for s in body["running"])
+
+
+def test_state_dead_failed_thread_shows_finished(client):
+    # The same record with its reset a day in the past is dead:
+    # it shows under Finished as failed, never as waiting.
+    client.fake.docs["e"] = sess(
+        "e", state="closed", position=0, thread_id="t-e",
+        thread_status="failed", thread_settled=False,
+        quota_blocked=True, quota_reset_at="2020-01-01T00:00:00Z",
+        finished_at="2020-01-01T00:00:00Z")
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert all(s["id"] != "e" for s in body["running"])
+    finished = {s["id"]: s for s in body["finished"]}
+    assert finished["e"]["display_label"] == "failed"
