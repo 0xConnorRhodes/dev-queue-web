@@ -235,6 +235,96 @@ def test_state_dead_failed_thread_shows_finished(client):
     assert finished["e"]["display_label"] == "failed"
 
 
+# ------------------------------------------------------------ reviewed
+
+
+def fin(_id, **kw):
+    # A record that displays under Finished: closed, thread done.
+    return sess(_id, state="closed", position=0, thread_id="t-" + _id,
+                thread_status="completed", **kw)
+
+
+def test_review_guards():
+    assert queuelib.can_review(fin("f"))
+    assert not queuelib.can_review(
+        fin("f", reviewed_at="2026-11-21T00:00:00Z"))
+    assert not queuelib.can_review(sess("q"))  # queued is not finished
+    assert not queuelib.can_review(sess("r", state="running",
+                                       thread_id="t-r",
+                                       thread_status="running"))
+    assert not queuelib.can_review(fin("f", thread_settled=True))
+    assert not queuelib.can_unreview(fin("f"))
+    assert queuelib.can_unreview(
+        fin("f", reviewed_at="2026-11-21T00:00:00Z"))
+
+
+def test_reviewed_is_a_display_layer_only():
+    # The mark rides along; it does not change the record's own
+    # status, and a record with no mark is unaffected.
+    assert queuelib.clean(fin("f"))["reviewed_at"] is None
+    marked = fin("f", reviewed_at="2026-11-21T01:00:00Z")
+    c = queuelib.clean(marked)
+    assert c["reviewed_at"] == "2026-11-21T01:00:00Z"
+    assert c["display_section"] == "finished"
+    assert queuelib.display_status(marked) == ("finished", "")
+    # It can never feed the token-reset banner: still finished.
+    assert queuelib.token_reset([c]) is None
+
+
+def test_state_reviewed_list_starts_empty(client):
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert body["reviewed"] == []
+    assert [s["id"] for s in body["finished"]] == ["d"]
+
+
+def test_mark_reviewed_moves_to_reviewed_section(client):
+    r = client.post("/api/sessions/d/review", headers=KEY, json={})
+    assert r.status_code == 200
+    # Persisted on the record itself, lifecycle state untouched.
+    assert client.fake.docs["d"]["reviewed_at"]
+    assert client.fake.docs["d"]["state"] == "finished"
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert [s["id"] for s in body["finished"]] == []
+    assert [s["id"] for s in body["reviewed"]] == ["d"]
+    # Reviewing twice is a no-op error, not a second mark.
+    r = client.post("/api/sessions/d/review", headers=KEY, json={})
+    assert r.status_code == 409
+
+
+def test_unreview_returns_to_finished(client):
+    client.fake.docs["d"]["reviewed_at"] = "2026-11-21T01:00:00Z"
+    r = client.post("/api/sessions/d/unreview", headers=KEY, json={})
+    assert r.status_code == 200
+    assert "reviewed_at" not in client.fake.docs["d"]
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert [s["id"] for s in body["finished"]] == ["d"]
+    assert body["reviewed"] == []
+    assert client.post("/api/sessions/d/unreview", headers=KEY,
+                       json={}).status_code == 409
+
+
+def test_reviewed_sorted_newest_first(client):
+    client.fake.docs["d"]["reviewed_at"] = "2026-11-21T01:00:00Z"
+    client.fake.docs["g"] = fin("g", reviewed_at="2026-11-21T02:00:00Z")
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert [s["id"] for s in body["reviewed"]] == ["g", "d"]
+
+
+def test_index_renders_collapsed_gray_reviewed_section(client):
+    # The Reviewed section is a details element with no open
+    # attribute (collapsed by default; the 20s refresh must not
+    # re-collapse it, which is why render() only touches its inner
+    # list) and the whole section is grayed out via opacity.
+    page = client.get("/").get_data(as_text=True)
+    assert 'id="reviewed"' in page
+    assert "Mark reviewed" in page and "Unreview" in page
+    import re
+    tag = re.search(r'<details id="reviewed"[^>]*>', page).group(0)
+    assert "open" not in tag
+    assert "#reviewed { opacity" in page
+    assert 'data-act="review"' in page and 'data-act="unreview"' in page
+
+
 # ------------------------------------------------------------ banner
 
 

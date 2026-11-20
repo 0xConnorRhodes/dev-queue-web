@@ -36,6 +36,7 @@ def clean(doc):
         "created_at": doc.get("created_at", ""),
         "launched_at": doc.get("launched_at"),
         "finished_at": doc.get("finished_at"),
+        "reviewed_at": doc.get("reviewed_at"),
         "quota_reset_at": doc.get("quota_reset_at"),
         "fail_reason": doc.get("fail_reason"),
         "finish_count": len(finishes) if finishes else
@@ -211,6 +212,19 @@ def can_resume(doc):
 
 def can_cancel(doc):
     return doc.get("state") == QUEUED
+
+
+def can_review(doc):
+    """The operator's reviewed layer: a manual mark on finished records
+    only. It never changes the record's lifecycle state or anything
+    the daemon reads; reviewed_at is set here and read here.
+    """
+    return display_status(doc)[0] == "finished" \
+        and not doc.get("reviewed_at")
+
+
+def can_unreview(doc):
+    return bool(doc.get("reviewed_at"))
 
 
 def apply_reorder(sessions, ordered_ids):

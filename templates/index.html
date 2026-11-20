@@ -21,6 +21,8 @@
   .actions { margin-top: .4rem; }
   .drag { cursor: grab; opacity: .6; margin-right: .4rem; }
   .empty { opacity: .6; font-style: italic; }
+  #reviewed { opacity: .5; }
+  #reviewed summary { cursor: pointer; }
   input[type=number] { width: 3.5rem; }
   .fail { color: #c0392b; }
   .notice { border: 1px solid #b8860b; border-radius: 8px; padding: .5rem .8rem;
@@ -31,7 +33,7 @@
 <h1>Dev session queue</h1>
 <p class="meta">Running includes sessions waiting for the token reset: their work is not
 done and they resume at the reset, so they keep their queue slot. Finished means the
-work is complete. Settled sessions are not shown.</p>
+work is complete. Reviewed means the operator has checked it over. Settled sessions are not shown.</p>
 <div id="token-reset" class="notice" hidden></div>
 <div class="bar">
   <span>Target active sessions:
@@ -52,6 +54,11 @@ work is complete. Settled sessions are not shown.</p>
 
 <h2>Finished</h2>
 <div id="finished"></div>
+
+<details id="reviewed" hidden>
+  <summary>Reviewed <span id="reviewed-count"></span></summary>
+  <div id="reviewed-list"></div>
+</details>
 
 <script>
 const API_KEY = {{ api_key | tojson }};
@@ -120,10 +127,23 @@ function render(state) {
 
   const finished = document.getElementById("finished");
   finished.innerHTML = (state.finished || []).length
-    ? state.finished.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
+    ? state.finished.map(s => {
+        const actions = `<button data-act="review" data-id="${esc(s.id)}">Mark reviewed</button>`;
+        return `<div class="entry">${entryHtml(s, actions)}</div>`;
+      }).join("")
     : '<div class="empty">Nothing finished.</div>';
 
-  queued.querySelectorAll("button[data-act]").forEach(btn => {
+  const reviewed = document.getElementById("reviewed");
+  const rlist = state.reviewed || [];
+  reviewed.hidden = !rlist.length;
+  document.getElementById("reviewed-count").textContent =
+    rlist.length ? `(${rlist.length})` : "";
+  document.getElementById("reviewed-list").innerHTML = rlist.map(s => {
+    const actions = `<button data-act="unreview" data-id="${esc(s.id)}">Unreview</button>`;
+    return `<div class="entry">${entryHtml(s, actions)}</div>`;
+  }).join("");
+
+  document.querySelectorAll("#queued button[data-act], #reviewed-list button[data-act]").forEach(btn => {
     btn.onclick = async () => {
       const id = btn.dataset.id, act = btn.dataset.act;
       try {

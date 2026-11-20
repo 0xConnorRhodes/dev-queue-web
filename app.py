@@ -19,6 +19,7 @@ NOT any master server key.
 
 import os
 import sys
+from datetime import datetime, timezone
 from functools import wraps
 
 from flask import Flask, jsonify, render_template, request
@@ -81,8 +82,17 @@ def state():
                if s["display_section"] == "running"]
     running.sort(key=lambda s: s.get("launched_at") or "")
     finished = [s for s in sessions
-                if s["display_section"] == "finished"]
+                if s["display_section"] == "finished"
+                and not s.get("reviewed_at")]
     finished.sort(key=lambda s: s.get("finished_at") or "",
+                  reverse=True)
+    # Reviewed is the operator's manual layer on finished records: a
+    # reviewed_at mark set here, read here, and never touched by the
+    # daemon or the manager. Newest review first.
+    reviewed = [s for s in sessions
+                if s["display_section"] == "finished"
+                and s.get("reviewed_at")]
+    reviewed.sort(key=lambda s: s.get("reviewed_at") or "",
                   reverse=True)
     reset = queuelib.token_reset(sessions)
     return jsonify({
@@ -91,6 +101,7 @@ def state():
         "queued": queued,
         "running": running,
         "finished": finished,
+        "reviewed": reviewed,
         "token_reset": queuelib.format_token_reset(reset)
                        if reset else None,
     })
@@ -148,6 +159,22 @@ def resume(session_id):
 def cancel(session_id):
     return _action(session_id, queuelib.can_cancel,
                    lambda d: d.update(state="cancelled"), "cancel")
+
+
+@app.route("/api/sessions/<path:session_id>/review", methods=["POST"])
+@require_api_key
+def review(session_id):
+    def mark(d):
+        d["reviewed_at"] = datetime.now(timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+    return _action(session_id, queuelib.can_review, mark, "review")
+
+
+@app.route("/api/sessions/<path:session_id>/unreview", methods=["POST"])
+@require_api_key
+def unreview(session_id):
+    return _action(session_id, queuelib.can_unreview,
+                   lambda d: d.pop("reviewed_at", None), "unreview")
 
 
 @app.route("/api/sessions/<path:session_id>/move", methods=["POST"])
