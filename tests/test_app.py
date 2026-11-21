@@ -105,6 +105,37 @@ FUTURE_RESET_2027 = "2027-01-15T20:26:07Z"
 PAST_RESET = "2026-11-18T03:53:42Z"
 
 
+def test_display_status_closed_round_never_working_off_a_live_mirror():
+    # The 2026-11-21 pileup: five records shared one live thread
+    # (successive rounds of one Notes session on one branch), and
+    # four closed rounds carried the thread's live "running"
+    # mirror, so the page showed five working sessions for one
+    # live thread. A closed record never reads as working off a
+    # live mirror; it shows its own outcome. A pending token wait
+    # keeps its older rule (tested above).
+    for doc, want in (
+            # Stale mirror from before the daemon stopped writing
+            # it, plus the record's real finish history.
+            ({"state": "closed", "thread_id": "t",
+              "thread_status": "running", "thread_settled": False,
+              "finishes": [{"at": "2026-11-21T03:54:46Z",
+                            "outcome": "failed"}]},
+             ("finished", "failed")),
+            ({"state": "closed", "thread_id": "t",
+              "thread_status": "waiting",
+              "fail_reason": "session run failed"},
+             ("finished", "failed")),
+            ({"state": "closed", "thread_id": "t",
+              "thread_status": "running",
+              "finishes": [{"at": "2026-11-18T20:42:58Z",
+                            "outcome": "finished"}]},
+             ("finished", "")),
+            # After the daemon's fix the mirror is simply gone.
+            ({"state": "closed", "thread_id": "t",
+              "thread_status": None}, ("finished", ""))):
+        assert queuelib.display_status(doc) == want
+
+
 def test_display_status_standard():
     # the owner's standard: one current status per session; a session
     # failed on the token wall is still running while its resume
@@ -199,6 +230,35 @@ def test_set_target(client):
     assert r.status_code == 200 and r.get_json()["target"] == 5
     r = client.post("/api/config", headers=KEY, json={"target": 99})
     assert r.status_code == 400
+
+
+def test_state_sequential_rounds_on_one_branch(client):
+    # The 2026-11-21 reproduction, at API level: successive rounds
+    # of one session share one live thread, so both records point
+    # at the same thread_id. Only the adopted current round shows
+    # under Running; the closed round lands under Finished with
+    # its own outcome, and the reviewed flow still accepts it.
+    client.fake.docs["old"] = sess(
+        "old", state="closed", position=0, thread_id="t-notes",
+        thread_status="running", thread_settled=False,
+        finished_at="2026-11-21T03:54:46Z",
+        finishes=[{"at": "2026-11-21T03:54:46Z",
+                   "outcome": "failed"}],
+        fail_reason="session run failed (thread status failed)")
+    client.fake.docs["new"] = sess(
+        "new", state="running", position=0, thread_id="t-notes",
+        thread_status="running", thread_settled=False)
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert [s["id"] for s in body["running"]] == ["c", "new"]
+    finished = {s["id"]: s for s in body["finished"]}
+    assert finished["old"]["display_label"] == "failed"
+    assert all(s["id"] != "old" for s in body["running"])
+    # The closed round is reviewable like any finished record.
+    r = client.post("/api/sessions/old/review", headers=KEY, json={})
+    assert r.status_code == 200
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert all(s["id"] != "old" for s in body["finished"])
+    assert [s["id"] for s in body["reviewed"]] == ["old"]
 
 
 def test_state_failed_thread_shows_running(client):

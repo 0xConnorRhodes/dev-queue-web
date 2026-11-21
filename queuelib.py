@@ -123,6 +123,12 @@ def display_status(doc, now_ts=None):
     that resume is genuinely pending (see resume_pending); a dead
     failed thread shows as finished, with sublabel "failed".
 
+    A closed record never shows as working off a live thread
+    mirror: follow-up rounds reuse the thread and run under their
+    own records, so the mirror on the closed round is someone
+    else's status. It shows finished, with its own outcome; a
+    pending token wait is decided before this rule.
+
     Returns (section, sublabel): section is "queued", "running",
     "finished", or "hidden".
     """
@@ -144,6 +150,18 @@ def display_status(doc, now_ts=None):
         if resume_pending(doc, now_ts):
             return ("running", "waiting for token reset")
         return ("finished", "failed")
+    if state == "closed":
+        # A closed record is an archived round. A live "running"
+        # or "waiting" mirror on it belongs to the follow-up round
+        # that took over the shared thread (2026-11-21 pileup:
+        # four closed rounds showed running off one live thread),
+        # not to this session. Show this record's own outcome. A
+        # pending token wait still shows above: the thread may yet
+        # resume this work.
+        failed = bool(doc.get("fail_reason")) or (
+            (doc.get("finishes") or [{}])[-1].get("outcome")
+            == "failed")
+        return ("finished", "failed" if failed else "")
     if ts in THREAD_WORKING:
         return ("running", "working")
     if ts in THREAD_DONE:
