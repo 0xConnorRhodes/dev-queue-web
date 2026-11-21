@@ -323,6 +323,9 @@ def test_index_renders_collapsed_gray_reviewed_section(client):
     assert "open" not in tag
     assert "#reviewed { opacity" in page
     assert 'data-act="review"' in page and 'data-act="unreview"' in page
+    # The click wiring covers every section's buttons, including
+    # Finished (regression: Finished buttons were left unwired).
+    assert 'querySelectorAll("button[data-act]")' in page
 
 
 # ------------------------------------------------------------ banner
