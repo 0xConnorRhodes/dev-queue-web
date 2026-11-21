@@ -11,7 +11,12 @@ QUEUED = "queued"
 ACTIVE_STATES = ("launching", "running", "quota_paused")
 
 
-def clean(doc):
+def clean(doc, thread_taken=False):
+    """Shape a session doc for the UI.
+
+    thread_taken: another session record claims the same thread
+    from an open state (see display_status).
+    """
     """Shape a session doc for the UI."""
     finishes = doc.get("finishes") or []
     last_finish = finishes[-1] if finishes else None
@@ -19,7 +24,7 @@ def clean(doc):
         # Records written before finish history existed.
         last_finish = {"at": doc["finished_at"],
                        "outcome": doc.get("state", "")}
-    section, sublabel = display_status(doc)
+    section, sublabel = display_status(doc, thread_taken=thread_taken)
     return {
         "id": doc.get("_id"),
         "title": doc.get("title", ""),
@@ -109,7 +114,7 @@ def resume_pending(doc, now_ts=None):
     return False
 
 
-def display_status(doc, now_ts=None):
+def display_status(doc, now_ts=None, thread_taken=False):
     """The one status the web UI shows for a session.
 
     the owner's standard: the page is a superset of what T3 shows,
@@ -119,15 +124,24 @@ def display_status(doc, now_ts=None):
     done and it will resume. Finished means the work is complete.
     A session whose thread is settled in T3 is not shown at all.
 
+    thread_taken: another record shares this record's thread_id
+    and is open (not closed or cancelled) — a follow-up round
+    adopted the thread. The app computes it from the full session
+    list; callers with one doc leave it False.
+
     A failed thread counts as waiting for the reset only while
     that resume is genuinely pending (see resume_pending); a dead
     failed thread shows as finished, with sublabel "failed".
 
-    A closed record never shows as working off a live thread
-    mirror: follow-up rounds reuse the thread and run under their
-    own records, so the mirror on the closed round is someone
-    else's status. It shows finished, with its own outcome; a
-    pending token wait is decided before this rule.
+    A closed record is an archived round, but it may still be the
+    live thread's ONLY tracker: a chat follow-up can resume its
+    session after the manager closed it, and until an open record
+    adopts the thread the mirror on the closed record is the only
+    truth about that work, so it shows running. Once the thread is
+    taken, the mirror belongs to the successor: the closed round
+    shows finished, with its own outcome (2026-11-21 pileup: four
+    closed rounds showed running off one live thread). A pending
+    token wait is decided before this rule either way.
 
     Returns (section, sublabel): section is "queued", "running",
     "finished", or "hidden".
@@ -150,14 +164,7 @@ def display_status(doc, now_ts=None):
         if resume_pending(doc, now_ts):
             return ("running", "waiting for token reset")
         return ("finished", "failed")
-    if state == "closed":
-        # A closed record is an archived round. A live "running"
-        # or "waiting" mirror on it belongs to the follow-up round
-        # that took over the shared thread (2026-11-21 pileup:
-        # four closed rounds showed running off one live thread),
-        # not to this session. Show this record's own outcome. A
-        # pending token wait still shows above: the thread may yet
-        # resume this work.
+    if state == "closed" and thread_taken:
         failed = bool(doc.get("fail_reason")) or (
             (doc.get("finishes") or [{}])[-1].get("outcome")
             == "failed")
@@ -232,13 +239,13 @@ def can_cancel(doc):
     return doc.get("state") == QUEUED
 
 
-def can_review(doc):
+def can_review(doc, thread_taken=False):
     """The operator's reviewed layer: a manual mark on finished records
     only. It never changes the record's lifecycle state or anything
     the daemon reads; reviewed_at is set here and read here.
     """
-    return display_status(doc)[0] == "finished" \
-        and not doc.get("reviewed_at")
+    return display_status(doc, thread_taken=thread_taken)[0] \
+        == "finished" and not doc.get("reviewed_at")
 
 
 def can_unreview(doc):

@@ -70,12 +70,26 @@ def index():
     return render_template("index.html", api_key=API_KEY)
 
 
+def _open_threads(sessions):
+    """Thread ids claimed by an open record (not closed or
+    cancelled). A closed record sharing such a thread is a
+    superseded round: its live mirror belongs to the successor
+    (see queuelib.display_status).
+    """
+    return {s["thread_id"] for s in sessions
+            if s.get("thread_id")
+            and s.get("state") not in ("closed", "cancelled")}
+
+
 @app.route("/api/state", methods=["GET"])
 @require_api_key
 def state():
     db = _db()
     cfg = db.get("config") or {}
-    sessions = [queuelib.clean(s) for s in _sessions(db)]
+    raw = _sessions(db)
+    taken = _open_threads(raw)
+    sessions = [queuelib.clean(s, thread_taken=s.get("thread_id")
+                               in taken) for s in raw]
     queued = sorted((s for s in sessions if s["state"] == "queued"),
                     key=lambda s: s["position"])
     running = [s for s in sessions
@@ -167,7 +181,12 @@ def review(session_id):
     def mark(d):
         d["reviewed_at"] = datetime.now(timezone.utc).strftime(
             "%Y-%m-%dT%H:%M:%SZ")
-    return _action(session_id, queuelib.can_review, mark, "review")
+
+    def guard(d):
+        taken = _open_threads(_sessions(_db()))
+        return queuelib.can_review(
+            d, thread_taken=d.get("thread_id") in taken)
+    return _action(session_id, guard, mark, "review")
 
 
 @app.route("/api/sessions/<path:session_id>/unreview", methods=["POST"])

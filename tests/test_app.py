@@ -105,14 +105,15 @@ FUTURE_RESET_2027 = "2027-01-15T20:26:07Z"
 PAST_RESET = "2026-11-18T03:53:42Z"
 
 
-def test_display_status_closed_round_never_working_off_a_live_mirror():
+def test_display_status_closed_round_never_working_off_a_taken_thread():
     # The 2026-11-21 pileup: five records shared one live thread
     # (successive rounds of one Notes session on one branch), and
     # four closed rounds carried the thread's live "running"
     # mirror, so the page showed five working sessions for one
-    # live thread. A closed record never reads as working off a
-    # live mirror; it shows its own outcome. A pending token wait
-    # keeps its older rule (tested above).
+    # live thread. Once an open record has taken the thread, a
+    # closed round never reads as working off the mirror; it
+    # shows its own outcome. A pending token wait keeps its older
+    # rule (tested above).
     for doc, want in (
             # Stale mirror from before the daemon stopped writing
             # it, plus the record's real finish history.
@@ -133,7 +134,36 @@ def test_display_status_closed_round_never_working_off_a_live_mirror():
             # After the daemon's fix the mirror is simply gone.
             ({"state": "closed", "thread_id": "t",
               "thread_status": None}, ("finished", ""))):
-        assert queuelib.display_status(doc) == want
+        assert queuelib.display_status(doc, thread_taken=True) == want
+
+
+def test_display_status_closed_sole_tracker_still_working():
+    # The mirror side of the pileup rule: a closed record that is
+    # still the live thread's ONLY tracker keeps showing running
+    # a different tool's hold button: a chat follow-up
+    # resumed the session after the manager closed the record, and no
+    # open record adopts the thread).
+    doc = {"state": "closed", "thread_id": "t",
+           "thread_status": "running", "thread_settled": False,
+           "finishes": [{"at": "2026-11-20T03:54:46Z",
+                         "outcome": "failed"}]}
+    assert queuelib.display_status(doc) == ("running", "working")
+    doc["thread_status"] = "waiting"
+    assert queuelib.display_status(doc) == ("running", "working")
+    # When that thread's run ends, the same record reads as done
+    # (same as the older closed+completed contract).
+    doc["thread_status"] = "completed"
+    assert queuelib.display_status(doc) == ("finished", "")
+
+
+def test_open_threads_helper():
+    sessions = [
+        {"thread_id": "t1", "state": "running"},
+        {"thread_id": "t2", "state": "closed"},
+        {"thread_id": None, "state": "queued"},
+    ]
+    import app as app_module
+    assert app_module._open_threads(sessions) == {"t1"}
 
 
 def test_display_status_standard():
