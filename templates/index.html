@@ -27,10 +27,14 @@
   .fail { color: #c0392b; }
   .notice { border: 1px solid #b8860b; border-radius: 8px; padding: .5rem .8rem;
             margin: .6rem 0; font-weight: 600; }
+  .glm-line { font-weight: 600; margin: .3rem 0 .2rem; }
+  .glm-line .glm-sub { font-weight: 400; opacity: .75; margin-left: .5rem; }
+  .glm-line .fail { font-weight: 400; display: block; font-size: .85rem; }
 </style>
 </head>
 <body>
 <h1>Dev session queue</h1>
+<div id="glm-tokens" class="glm-line">GLM tokens: …</div>
 <p class="meta">Running includes sessions waiting for the token reset: their work is not
 done and they resume at the reset, so they keep their queue slot. Finished means the
 work is complete. Reviewed means the operator has checked it over. Settled sessions are not shown.</p>
@@ -72,6 +76,19 @@ async function api(path, body) {
   return r.json();
 }
 
+function renderQuota(q) {
+  const el = document.getElementById("glm-tokens");
+  let html;
+  if (q && q.used_pct !== null && q.used_pct !== undefined) {
+    html = `GLM tokens: ${esc(q.used_pct)}% used`;
+    if (q.reset) html += `<span class="glm-sub">resets ${esc(q.reset)}</span>`;
+  } else {
+    html = "GLM tokens: unavailable";
+  }
+  if (q && q.error) html += `<span class="fail">${esc(q.error)}</span>`;
+  el.innerHTML = html;
+}
+
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
@@ -91,6 +108,7 @@ function entryHtml(s, actions) {
 }
 
 function render(state) {
+  renderQuota(state.quota);
   document.getElementById("target").value = state.target;
   document.getElementById("enabled-label").textContent = state.enabled ? "enabled" : "disabled";
   const tgl = document.getElementById("toggle-enabled");
@@ -172,8 +190,8 @@ function wireDrag(container) {
   });
 }
 
-async function load() {
-  try { render(await api("api/state")); }
+async function load(fresh) {
+  try { render(await api("api/state" + (fresh ? "?fresh=1" : ""))); }
   catch (e) { document.body.insertAdjacentHTML("beforeend", `<p class="fail">${esc(e.message)}</p>`); }
 }
 
@@ -181,7 +199,7 @@ document.getElementById("save-target").onclick = async () => {
   const v = parseInt(document.getElementById("target").value, 10);
   await api("api/config", {target: v}); load();
 };
-document.getElementById("refresh").onclick = load;
+document.getElementById("refresh").onclick = () => load(true);
 load();
 setInterval(load, 20000);
 </script>

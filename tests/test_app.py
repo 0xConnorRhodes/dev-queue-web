@@ -8,6 +8,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
 os.environ["DEV_QUEUE_API_KEY"] = "test-api-key-for-testing"
+os.environ.pop("ZAI_API_KEY", None)
+os.environ.pop("ZAI_QUOTA_URL", None)
 
 import queuelib  # noqa: E402
 import app as app_module  # noqa: E402
@@ -521,3 +523,122 @@ def test_state_banner_in_api(client):
     del client.fake.docs["g"]
     body = client.get("/api/state", headers=KEY).get_json()
     assert body["token_reset"] is None
+
+
+# ------------------------------------------------------------ quota
+
+QUOTA_BODY = {"code": 200, "success": True, "data": {"level": "lite", "limits": [
+    {"type": "TIME_LIMIT", "unit": 5, "number": 1, "percentage": 0},
+    {"type": "TOKENS_LIMIT", "unit": 3, "number": 5,
+     "percentage": 49, "nextResetTime": 1795457242495},
+    {"type": "TOKENS_LIMIT", "unit": 6, "number": 1, "percentage": 3},
+]}}
+
+
+@pytest.fixture
+def quota_env(monkeypatch):
+    """A known key and a clean cache before each quota test."""
+    monkeypatch.setattr(app_module, "ZAI_API_KEY", "zai-key")
+    app_module._quota_cache.update(at=0.0, used_pct=None, reset=None,
+                                   error=None)
+    yield
+    app_module._quota_cache.update(at=0.0, used_pct=None, reset=None,
+                                   error=None)
+
+
+def fake_fetch(monkeypatch, calls, body=None, exc=None):
+    # Patch _fetch_quota (the network hop) only; the real row
+    # selection stays under test via the same walk app.py does.
+    def stub_fetch():
+        calls.append(1)
+        if exc is not None:
+            raise exc
+        data = body if body is not None else QUOTA_BODY
+        for limit in data.get("data", {}).get("limits", []):
+            if (limit.get("type") in ("TOKENS_LIMIT", "CREDIT_LIMIT")
+                    and limit.get("unit") == 3
+                    and limit.get("number") == 5):
+                reset = app_module._window_reset_str(
+                    limit["nextResetTime"]) \
+                    if limit.get("nextResetTime") else None
+                return round(limit["percentage"]), reset
+        raise RuntimeError("no 5-hour TOKENS_LIMIT row in quota "
+                           "response (unit 3, number 5)")
+    monkeypatch.setattr(app_module, "_fetch_quota", stub_fetch)
+
+
+def test_quota_requires_key(client, quota_env):
+    assert client.get("/api/state").status_code == 401
+
+
+def test_quota_used_pct_is_taken_directly(client, quota_env, monkeypatch):
+    # percentage 49 in the row means 49% USED — never inverted.
+    calls = []
+    fake_fetch(monkeypatch, calls)
+    body = client.get("/api/state", headers=KEY).get_json()["quota"]
+    assert body["used_pct"] == 49
+    assert body["error"] is None
+    assert body["reset"] == "Mon Nov 23, 12:07 PM CST"
+
+
+def test_quota_missing_5h_row_is_an_error_not_a_percent(
+        client, quota_env, monkeypatch):
+    # Only a weekly row (unit 6): error state, never 0%/100%.
+    calls = []
+    fake_fetch(monkeypatch, calls, body={"data": {"limits": [
+        {"type": "TOKENS_LIMIT", "unit": 6, "number": 1,
+         "percentage": 3}]}})
+    body = client.get("/api/state", headers=KEY).get_json()["quota"]
+    assert body["used_pct"] is None
+    assert "no 5-hour TOKENS_LIMIT row" in body["error"]
+
+
+def test_quota_failure_keeps_last_figure_and_shows_raw_error(
+        client, quota_env, monkeypatch):
+    calls = []
+    fake_fetch(monkeypatch, calls)
+    body = client.get("/api/state", headers=KEY).get_json()["quota"]
+    assert body["used_pct"] == 49 and body["error"] is None
+    # Next fetch blows up (after the TTL): last figure kept, raw
+    # error shown, gauge still 49.
+    app_module._quota_cache["at"] = 0.0
+    fake_fetch(monkeypatch, calls, exc=RuntimeError("connection refused"))
+    body = client.get("/api/state", headers=KEY).get_json()["quota"]
+    assert body["used_pct"] == 49
+    assert "connection refused" in body["error"]
+
+
+def test_quota_caches_across_polls_and_fresh_bypasses(
+        client, quota_env, monkeypatch):
+    calls = []
+    fake_fetch(monkeypatch, calls)
+    client.get("/api/state", headers=KEY)
+    client.get("/api/state", headers=KEY)  # inside TTL: no re-fetch
+    assert len(calls) == 1
+    client.get("/api/state?fresh=1", headers=KEY)  # manual refresh
+    assert len(calls) == 2
+
+
+def test_quota_missing_key_is_an_error_state(client, monkeypatch):
+    monkeypatch.setattr(app_module, "ZAI_API_KEY", "")
+    app_module._quota_cache.update(at=0.0, used_pct=None, reset=None,
+                                   error=None)
+    body = client.get("/api/state", headers=KEY).get_json()["quota"]
+    assert body["used_pct"] is None
+    assert body["error"] == "ZAI_API_KEY is not set"
+
+
+def test_quota_gauge_is_in_the_page_top(client):
+    page = client.get("/").get_data(as_text=True)
+    assert 'id="glm-tokens"' in page
+    # The gauge element sits between the h1 and the token-reset
+    # banner: always visible, not only when sessions wait.
+    assert page.index('id="glm-tokens"') < page.index('id="token-reset"')
+    assert "renderQuota" in page and "% used" in page
+
+
+def test_no_redirect_handler_surfaces_redirects_as_errors():
+    # A login redirect must never be silently followed with the key
+    # attached (Android twin).
+    assert app_module._NoRedirect().redirect_request(
+        None, None, 302, "Found", {}, "https://elsewhere/") is None

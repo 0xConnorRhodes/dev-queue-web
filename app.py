@@ -15,12 +15,25 @@ All API routes require the dedicated viewer key (DEV_QUEUE_API_KEY,
 injected as DEV_QUEUE_API_KEY by the host). The index page embeds it
 so the browser can call the API, following the saves pattern. It is
 NOT any master server key.
+
+The GLM token gauge (always visible near the top) reads Z.ai's quota
+monitor server-side with the key from the host configuration, injected as
+ZAI_API_KEY. That key NEVER reaches the browser: the page only ever
+sees the percentage. Same call as the dev-queue daemon's quota gate
+(the queue daemon quota_state) and the the queue's Android manager gauge
+gauge: raw key in the Authorization header (not Bearer — that is the
+placement registered for this account), redirects disabled, the 5h
+TOKENS_LIMIT row (unit 3, number 5), whose `percentage` is USED.
 """
 
+import json
 import os
 import sys
+import time
+import urllib.request
 from datetime import datetime, timezone
 from functools import wraps
+from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
 
@@ -37,6 +50,16 @@ API_KEY = os.environ.get(_KEY_ENV, "")
 if not API_KEY:
     raise RuntimeError("DEV_QUEUE_API_KEY is not set")
 
+# The Z.ai key is never embedded in a page; the quota endpoint only
+# ships the percentage. Absent at import (dev worktrees, tests): the
+# gauge shows the error and the rest of the queue works.
+ZAI_API_KEY = os.environ.get("ZAI_API_KEY", "")
+ZAI_QUOTA_URL = os.environ.get(
+    "ZAI_QUOTA_URL", "https://api.z.ai/api/monitor/usage/quota/limit")
+# Same order as the daemon's QUOTA_CACHE_SECS: repeated page loads
+# and the 20s polling must not hammer the quota monitor.
+QUOTA_CACHE_SECS = 60
+
 
 def require_api_key(f):
     @wraps(f)
@@ -47,6 +70,90 @@ def require_api_key(f):
         return f(*args, **kwargs)
 
     return decorated
+
+
+# ---------------------------------------------------------------- quota
+
+# Last good figure survives a failed fetch: the gauge keeps showing
+# it alongside the raw error (Android gauge semantics).
+_quota_cache = {"at": 0.0, "used_pct": None, "reset": None,
+                "error": None}
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """An HTML login redirect must surface as an error, never be
+    silently followed with the key attached (Android twin)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _quota_opener():
+    # the host runs gunicorn under `uv run`, whose CPython default CA
+    # store misses the host system bundle (and the local interception
+    # CA in it) — the daemon hit this first.
+    import ssl
+    ctx = None
+    system_ca = Path("/etc/ssl/certs/ca-certificates.crt")
+    if system_ca.exists():
+        ctx = ssl.create_default_context(cafile=str(system_ca))
+    return urllib.request.build_opener(_NoRedirect(),
+                                       urllib.request.HTTPSHandler(
+                                           context=ctx))
+
+
+def _window_reset_str(ms):
+    """Epoch-ms nextResetTime in the configured local time, same clock and
+    format as the daemon-driven banner (queuelib.format_token_reset)."""
+    from zoneinfo import ZoneInfo
+    local = datetime.fromtimestamp(ms / 1000.0,
+                                   timezone.utc).astimezone(
+                                       ZoneInfo(queuelib.QUEUE_TZ))
+    return local.strftime("%a %b %-d, %-I:%M %p %Z")
+
+
+def _fetch_quota():
+    """The 5h window as (used_pct, reset_str); raises on any failure.
+    The row's `percentage` is USED, taken directly — never inverted.
+    Missing row is an error, never 0% or 100%."""
+    req = urllib.request.Request(
+        ZAI_QUOTA_URL, headers={"Authorization": ZAI_API_KEY})
+    with _quota_opener().open(req, timeout=20) as r:
+        data = json.loads(r.read().decode())
+    for limit in data.get("data", {}).get("limits", []):
+        # The Android gauge treats CREDIT_LIMIT as the same window
+        # (Z.ai has used both names for the coding-plan row).
+        if (limit.get("type") in ("TOKENS_LIMIT", "CREDIT_LIMIT")
+                and limit.get("unit") == 3
+                and limit.get("number") == 5):
+            pct = limit.get("percentage")
+            if pct is None:
+                raise RuntimeError("quota row has no percentage")
+            reset = _window_reset_str(limit["nextResetTime"]) \
+                if limit.get("nextResetTime") else None
+            return round(pct), reset
+    raise RuntimeError(
+        "no 5-hour TOKENS_LIMIT row in quota response (unit 3, number 5)")
+
+
+def _quota_state(fresh=False):
+    """Cached gauge payload; fresh=True (manual refresh) bypasses the
+    TTL. On failure the raw error rides along and the last good
+    figure is kept."""
+    if not fresh and time.time() - _quota_cache["at"] < QUOTA_CACHE_SECS:
+        return dict(_quota_cache)
+    if not ZAI_API_KEY:
+        _quota_cache.update(at=time.time(), used_pct=None, reset=None,
+                            error="ZAI_API_KEY is not set")
+        return dict(_quota_cache)
+    try:
+        used_pct, reset = _fetch_quota()
+        _quota_cache.update(at=time.time(), used_pct=used_pct,
+                            reset=reset, error=None)
+    except Exception as e:
+        _quota_cache.update(at=time.time(),
+                            error=f"quota fetch failed: {e}")
+    return dict(_quota_cache)
 
 
 def _db():
@@ -109,6 +216,10 @@ def state():
     reviewed.sort(key=lambda s: s.get("reviewed_at") or "",
                   reverse=True)
     reset = queuelib.token_reset(sessions)
+    # The gauge rides along with every refresh trigger (page load,
+    # poll, Refresh button, post-action reload); the Refresh button
+    # sends fresh=1 so a manual refresh bypasses the quota cache.
+    quota = _quota_state(fresh=request.args.get("fresh") == "1")
     return jsonify({
         "target": cfg.get("target", 3),
         "enabled": bool(cfg.get("enabled")),
@@ -118,6 +229,7 @@ def state():
         "reviewed": reviewed,
         "token_reset": queuelib.format_token_reset(reset)
                        if reset else None,
+        "quota": quota,
     })
 
 
