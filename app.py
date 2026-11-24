@@ -297,7 +297,9 @@ def set_model(session_id):
                                  + ", ".join(sorted(queuelib.MODELS))
                                  + f"; got {model!r}"}), 400
     return _action(session_id, queuelib.can_set_model,
-                   lambda d: d.update(model=model), "set model on")
+                   lambda d: d.update(model=model,
+                                      provider=queuelib.provider_for(model)),
+                   "set model on")
 
 
 @app.route("/api/sessions/<path:session_id>/start", methods=["POST"])

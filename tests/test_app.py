@@ -668,15 +668,19 @@ def test_state_includes_model_fields_all_sections(client):
     assert body["reviewed"][0]["model"] == "muse/muse-coding"
 
 
-def test_set_model_accepts_both_ids(client):
+def test_set_model_accepts_all_dropdown_ids(client):
     for model, label in (("muse/muse-coding", "Muse Coding"),
-                         ("zai/glm-5.3-flash", "GLM-5.3-Flash")):
+                         ("zai/glm-5.3-flash", "GLM-5.3-Flash"),
+                         ("zai/glm-5.3", "GLM-5.3"),
+                         ("zai/glm-5.4", "GLM-5.4")):
         r = client.post("/api/sessions/a/model", headers=KEY,
                         json={"model": model})
         assert r.status_code == 200
         assert r.get_json()["model"] == model
         assert r.get_json()["model_label"] == label
         assert client.fake.docs["a"]["model"] == model
+        assert r.get_json()["provider"] == "pi"
+        assert client.fake.docs["a"]["provider"] == "pi"
 
 
 def test_set_model_rejects_other_ids(client):

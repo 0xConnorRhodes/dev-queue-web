@@ -67,6 +67,8 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
 <script>
 const API_KEY = {{ api_key | tojson }};
 const HEADERS = {"x-api-key": API_KEY, "Content-Type": "application/json"};
+// Dropdown options, in order; all run under provider pi (server sets it).
+const MODELS = [["muse/muse-coding", "Muse Coding"], ["zai/glm-5.3-flash", "GLM-5.3-Flash"], ["zai/glm-5.3", "GLM-5.3"], ["zai/glm-5.4", "GLM-5.4"]];
 
 async function api(path, body) {
   const opts = {headers: HEADERS};
@@ -133,11 +135,9 @@ function render(state) {
     queued.innerHTML = '<div class="empty">Queue is empty.</div>';
   } else {
     queued.innerHTML = state.queued.map(s => {
-      const isMuse = s.model === "muse/muse-coding";
+      const modelSelect = `<select data-model-select data-id="${esc(s.id)}" aria-label="Model">${MODELS.map(([m, label]) => `<option value="${esc(m)}" ${m === s.model ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`;
       const actions = [
-        isMuse
-          ? `<button data-act="model" data-model="zai/glm-5.3-flash" data-id="${esc(s.id)}">Use GLM-5.3-Flash</button>`
-          : `<button data-act="model" data-model="muse/muse-coding" data-id="${esc(s.id)}">Use Muse Coding</button>`,
+        modelSelect,
         `<button data-act="start" data-id="${esc(s.id)}">Start now</button>`,
         s.paused
           ? `<button data-act="resume" data-id="${esc(s.id)}">Resume</button>`
@@ -170,6 +170,12 @@ function render(state) {
     return `<div class="entry">${entryHtml(s, actions)}</div>`;
   }).join("");
 
+  document.querySelectorAll("select[data-model-select]").forEach(sel => {
+    sel.onchange = async () => {
+      try { await api(`api/sessions/${encodeURIComponent(sel.dataset.id)}/model`, {model: sel.value, provider: "pi"}); } catch (e) { alert(e.message); }
+      load();
+    };
+  });
   document.querySelectorAll("button[data-act]").forEach(btn => {
     btn.onclick = async () => {
       const id = btn.dataset.id, act = btn.dataset.act;

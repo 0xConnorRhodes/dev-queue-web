@@ -12,7 +12,21 @@ ACTIVE_STATES = ("launching", "running", "quota_paused")
 
 GLM_MODEL = "zai/glm-5.3-flash"
 MUSE_MODEL = "muse/muse-coding"
-MODELS = {GLM_MODEL: "GLM-5.3-Flash", MUSE_MODEL: "Muse Coding"}
+# Ordered dropdown options: (model, label, provider). All four run
+# under provider pi; GLM models are quota-gated, Muse is exempt
+# (daemon decides by model id).
+MODEL_OPTIONS = [
+    (MUSE_MODEL, "Muse Coding", "pi"),
+    (GLM_MODEL, "GLM-5.3-Flash", "pi"),
+    ("zai/glm-5.3", "GLM-5.3", "pi"),
+    ("zai/glm-5.4", "GLM-5.4", "pi"),
+]
+MODELS = {m: label for m, label, _ in MODEL_OPTIONS}
+MODEL_PROVIDERS = {m: prov for m, _, prov in MODEL_OPTIONS}
+
+
+def provider_for(model):
+    return MODEL_PROVIDERS.get(model, "pi")
 
 
 def model_label(model):
@@ -64,6 +78,7 @@ def clean(doc, thread_taken=False):
         "display_label": sublabel,
         "model": doc.get("model") or GLM_MODEL,
         "model_label": model_label(doc.get("model")),
+        "provider": doc.get("provider") or provider_for(doc.get("model")),
         "start_requested": bool(doc.get("start_requested")),
     }
 
