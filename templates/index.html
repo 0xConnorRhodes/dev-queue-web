@@ -98,6 +98,10 @@ function entryHtml(s, actions) {
     s.external ? '<span class="badge">external</span>' : "",
     s.paused ? '<span class="badge">paused</span>' : "",
     s.display_label ? `<span class="badge">${esc(s.display_label)}</span>` : "",
+    // The model powering the session, on every card in every
+    // section (queued, running, finished, reviewed).
+    `<span class="badge">${esc(s.model_label || s.model || "GLM-5.3-Flash")}</span>`,
+    s.start_requested ? '<span class="badge">start requested</span>' : "",
   ].join("");
   const meta = [esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
   const fin = (s.display_section === "finished" && s.finished_at)
@@ -129,7 +133,12 @@ function render(state) {
     queued.innerHTML = '<div class="empty">Queue is empty.</div>';
   } else {
     queued.innerHTML = state.queued.map(s => {
+      const isMuse = s.model === "muse/muse-coding";
       const actions = [
+        isMuse
+          ? `<button data-act="model" data-model="zai/glm-5.3-flash" data-id="${esc(s.id)}">Use GLM-5.3-Flash</button>`
+          : `<button data-act="model" data-model="muse/muse-coding" data-id="${esc(s.id)}">Use Muse Coding</button>`,
+        `<button data-act="start" data-id="${esc(s.id)}">Start now</button>`,
         s.paused
           ? `<button data-act="resume" data-id="${esc(s.id)}">Resume</button>`
           : `<button data-act="pause" data-id="${esc(s.id)}">Pause</button>`,
@@ -166,6 +175,7 @@ function render(state) {
       const id = btn.dataset.id, act = btn.dataset.act;
       try {
         if (act === "up" || act === "down") await api(`api/sessions/${encodeURIComponent(id)}/move`, {direction: act});
+        else if (act === "model") await api(`api/sessions/${encodeURIComponent(id)}/model`, {model: btn.dataset.model});
         else await api(`api/sessions/${encodeURIComponent(id)}/${act}`, {});
       } catch (e) { alert(e.message); }
       load();

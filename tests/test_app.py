@@ -642,3 +642,62 @@ def test_no_redirect_handler_surfaces_redirects_as_errors():
     # attached (Android twin).
     assert app_module._NoRedirect().redirect_request(
         None, None, 302, "Found", {}, "https://elsewhere/") is None
+
+
+# ------------------------------------------------------------ model + start
+
+def test_state_includes_model_fields_all_sections(client):
+    client.fake.docs["c"]["model"] = "muse/muse-coding"
+    client.fake.docs["d"]["model"] = "muse/muse-coding"
+    body = client.get("/api/state", headers=KEY).get_json()
+    queued = {s["id"]: s for s in body["queued"]}
+    # No model on the record displays as GLM (daemon safe default).
+    assert queued["a"]["model"] == "zai/glm-5.3-flash"
+    assert queued["a"]["model_label"] == "GLM-5.3-Flash"
+    assert queued["a"]["start_requested"] is False
+    running = body["running"][0]
+    assert running["model"] == "muse/muse-coding"
+    assert running["model_label"] == "Muse Coding"
+    finished = body["finished"][0]
+    assert finished["model"] == "muse/muse-coding"
+    assert finished["model_label"] == "Muse Coding"
+    # Reviewed section carries the fields too.
+    client.fake.docs["d"]["reviewed_at"] = "2026-11-23T12:00:00Z"
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert body["reviewed"][0]["model_label"] == "Muse Coding"
+    assert body["reviewed"][0]["model"] == "muse/muse-coding"
+
+
+def test_set_model_accepts_both_ids(client):
+    for model, label in (("muse/muse-coding", "Muse Coding"),
+                         ("zai/glm-5.3-flash", "GLM-5.3-Flash")):
+        r = client.post("/api/sessions/a/model", headers=KEY,
+                        json={"model": model})
+        assert r.status_code == 200
+        assert r.get_json()["model"] == model
+        assert r.get_json()["model_label"] == label
+        assert client.fake.docs["a"]["model"] == model
+
+
+def test_set_model_rejects_other_ids(client):
+    r = client.post("/api/sessions/a/model", headers=KEY,
+                    json={"model": "openai/gpt-5"})
+    assert r.status_code == 400
+    assert "openai/gpt-5" in r.get_json()["error"]
+    assert "model" not in client.fake.docs["a"]
+
+
+def test_set_model_and_start_reject_non_queued(client):
+    for sid in ("c", "d"):  # running, finished
+        r = client.post(f"/api/sessions/{sid}/model", headers=KEY,
+                        json={"model": "muse/muse-coding"})
+        assert r.status_code == 409
+        r = client.post(f"/api/sessions/{sid}/start", headers=KEY, json={})
+        assert r.status_code == 409
+
+
+def test_start_sets_start_requested(client):
+    r = client.post("/api/sessions/a/start", headers=KEY, json={})
+    assert r.status_code == 200
+    assert r.get_json()["start_requested"] is True
+    assert client.fake.docs["a"]["start_requested"] is True

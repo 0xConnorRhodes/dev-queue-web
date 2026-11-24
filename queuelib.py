@@ -10,6 +10,17 @@ rules on their side.
 QUEUED = "queued"
 ACTIVE_STATES = ("launching", "running", "quota_paused")
 
+GLM_MODEL = "zai/glm-5.3-flash"
+MUSE_MODEL = "muse/muse-coding"
+MODELS = {GLM_MODEL: "GLM-5.3-Flash", MUSE_MODEL: "Muse Coding"}
+
+
+def model_label(model):
+    """Display label for a model id. A missing model is GLM (the
+    daemon's safe default); an unknown id shows as itself."""
+    model = model or GLM_MODEL
+    return MODELS.get(model, model)
+
 
 def clean(doc, thread_taken=False):
     """Shape a session doc for the UI.
@@ -51,6 +62,9 @@ def clean(doc, thread_taken=False):
                     ([last_finish] if last_finish else []),
         "display_section": section,
         "display_label": sublabel,
+        "model": doc.get("model") or GLM_MODEL,
+        "model_label": model_label(doc.get("model")),
+        "start_requested": bool(doc.get("start_requested")),
     }
 
 
@@ -236,6 +250,14 @@ def can_resume(doc):
 
 
 def can_cancel(doc):
+    return doc.get("state") == QUEUED
+
+
+def can_set_model(doc):
+    return doc.get("state") == QUEUED
+
+
+def can_start(doc):
     return doc.get("state") == QUEUED
 
 

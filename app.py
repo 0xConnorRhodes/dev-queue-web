@@ -287,6 +287,26 @@ def cancel(session_id):
                    lambda d: d.update(state="cancelled"), "cancel")
 
 
+@app.route("/api/sessions/<path:session_id>/model", methods=["POST"])
+@require_api_key
+def set_model(session_id):
+    body = request.get_json(force=True, silent=True) or {}
+    model = body.get("model")
+    if model not in queuelib.MODELS:
+        return jsonify({"error": "model must be one of: "
+                                 + ", ".join(sorted(queuelib.MODELS))
+                                 + f"; got {model!r}"}), 400
+    return _action(session_id, queuelib.can_set_model,
+                   lambda d: d.update(model=model), "set model on")
+
+
+@app.route("/api/sessions/<path:session_id>/start", methods=["POST"])
+@require_api_key
+def start(session_id):
+    return _action(session_id, queuelib.can_start,
+                   lambda d: d.update(start_requested=True), "start")
+
+
 @app.route("/api/sessions/<path:session_id>/review", methods=["POST"])
 @require_api_key
 def review(session_id):
