@@ -136,10 +136,17 @@ def resume_pending(doc, now_ts=None):
         return True
     # No stored reset and no daemon-managed wait: a fresh failure
     # may still be inside its resume window; an old one is dead.
-    last = _parse_iso(doc.get("finished_at")) or _parse_iso(
-        doc.get("updated_at"))
-    if last is not None:
-        return now_ts - last <= FAILED_UNKNOWN_HOLD_SECS
+    # Freshness is measured from the thread's latest activity,
+    # not the record's original finish: a follow-up run after
+    # the finish (the daemon mirrors it, bumping updated_at)
+    # restarts the window. Measuring from finished_at alone
+    # showed a quota failure on a follow-up run of a long-closed
+    # record as finished/failed at once.
+    stamps = [t for t in (_parse_iso(doc.get("finished_at")),
+                          _parse_iso(doc.get("updated_at")))
+              if t is not None]
+    if stamps:
+        return now_ts - max(stamps) <= FAILED_UNKNOWN_HOLD_SECS
     return False
 
 

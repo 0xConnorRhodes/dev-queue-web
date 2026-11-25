@@ -705,3 +705,29 @@ def test_start_sets_start_requested(client):
     assert r.status_code == 200
     assert r.get_json()["start_requested"] is True
     assert client.fake.docs["a"]["start_requested"] is True
+
+
+def test_resume_pending_fallback_uses_latest_activity():
+    # Follow-up run on a long-closed record: finished_at is a
+    # day old, but the thread ran (and failed) an hour ago, which
+    # the daemon mirrors as a fresh updated_at. The no-stored-
+    # reset fallback must measure from that latest activity, not
+    # the original finish, or the wait shows finished/failed.
+    doc = {"state": "closed", "thread_id": "t",
+           "thread_status": "failed", "quota_reset_at": None,
+           "finished_at": "2026-11-18T12:00:00Z",
+           "updated_at": "2026-11-19T11:00:00Z"}
+    assert queuelib.resume_pending(doc, NOW) is True
+    assert queuelib.display_status(doc, NOW) == (
+        "running", "waiting for token reset")
+    # Both stamps old: the thread is dead, finished as failed.
+    doc["updated_at"] = "2026-11-18T12:30:00Z"
+    assert queuelib.resume_pending(doc, NOW) is False
+    assert queuelib.display_status(doc, NOW) == (
+        "finished", "failed")
+    # A stored reset is unchanged by the fallback change.
+    doc["updated_at"] = "2026-11-19T11:00:00Z"
+    doc["quota_reset_at"] = FUTURE_RESET
+    assert queuelib.resume_pending(doc, NOW) is True
+    doc["quota_reset_at"] = PAST_RESET
+    assert queuelib.resume_pending(doc, NOW) is False
