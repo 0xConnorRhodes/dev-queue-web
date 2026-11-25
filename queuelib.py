@@ -185,6 +185,12 @@ def display_status(doc, now_ts=None, thread_taken=False):
     "finished", or "hidden".
     """
     state = doc.get("state")
+    if doc.get("parked") and state == QUEUED and not doc.get("paused"):
+        # Resume already requested: the daemon resumes the
+        # existing thread and clears parked. Not "Parked" again,
+        # and no second Resume action (a repeat resume used to
+        # 409 in the app even though the first had taken effect).
+        return ("queued", "Resuming")
     if doc.get("parked") and state == QUEUED:
         # Parked beats settled: the hand-parked Clock record's
         # thread was settled on purpose, and the record must
@@ -274,14 +280,14 @@ def can_pause(doc):
     return doc.get("state") == QUEUED and not doc.get("paused")
 
 
-PARKABLE_STATES = ("finished", "failed", "closed", "quota_paused",
+PARKABLE_STATES = ("running", "launching", "finished", "failed", "closed", "quota_paused",
                    QUEUED)
 
 
 def can_park(doc):
-    """Park brings a record at rest back to queued + paused.
-    Running/launching records are at work, not at rest, and a
-    record already parked cannot park again."""
+    """Park brings a record back to queued + paused + parked.
+    Running and launching records park too (the daemon stops
+    the live run); a record already parked cannot park again."""
     return (doc.get("state") in PARKABLE_STATES
             and not doc.get("parked"))
 
@@ -295,7 +301,13 @@ def apply_park(doc):
 
 
 def can_resume(doc):
-    return doc.get("state") == QUEUED and bool(doc.get("paused"))
+    # A parked record whose paused flag already cleared is a
+    # resume in flight (the daemon has not run its cycle yet):
+    # resuming it again is a no-op success, not a 409. The parked
+    # marker is what distinguishes that from an ordinary queued
+    # record that was never paused.
+    return (doc.get("state") == QUEUED
+            and (bool(doc.get("paused")) or bool(doc.get("parked"))))
 
 
 def can_cancel(doc):

@@ -128,7 +128,7 @@ function render(state) {
 
   const running = document.getElementById("running");
   running.innerHTML = state.running.length
-    ? state.running.map(s => `<div class="entry">${entryHtml(s)}</div>`).join("")
+    ? state.running.map(s => `<div class="entry">${entryHtml(s, `<button data-act="park" data-id="${esc(s.id)}">Park</button>`)}</div>`).join("")
     : '<div class="empty">Nothing running.</div>';
 
   const queued = document.getElementById("queued");
@@ -138,7 +138,7 @@ function render(state) {
     queued.innerHTML = state.queued.map(s => {
       const modelSelect = `<select data-model-select data-id="${esc(s.id)}" aria-label="Model">${MODELS.map(([m, label]) => `<option value="${esc(m)}" ${m === s.model ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`;
       const actions = s.parked
-        ? `<button data-act="resume" data-id="${esc(s.id)}">Resume</button>`
+        ? (s.paused ? `<button data-act="resume" data-id="${esc(s.id)}">Resume</button>` : "")
         : [
         modelSelect,
         `<button data-act="start" data-id="${esc(s.id)}">Start now</button>`,

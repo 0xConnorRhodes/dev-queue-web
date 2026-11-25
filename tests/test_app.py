@@ -739,9 +739,9 @@ def test_resume_pending_fallback_uses_latest_activity():
 
 def test_can_park_states():
     for state in ("finished", "failed", "closed", "quota_paused",
-                  "queued"):
+                  "queued", "running", "launching"):
         assert queuelib.can_park(sess("x", state=state))
-    for state in ("running", "launching", "cancelled"):
+    for state in ("cancelled",):
         assert not queuelib.can_park(sess("x", state=state))
     assert not queuelib.can_park(
         sess("x", state="closed", parked=True))
@@ -763,13 +763,42 @@ def test_park_route_transitions_record(client):
     assert "d" not in {s["id"] for s in body["finished"]}
 
 
-def test_park_route_rejects_running_and_repark(client):
+def test_park_route_accepts_running_and_rejects_repark(client):
+    # Parking a running session: same record transition; the
+    # daemon stops the live run.
+    r = client.post("/api/sessions/c/park", headers=KEY)
+    assert r.status_code == 200
+    doc = client.fake.docs["c"]
+    assert doc["state"] == "queued" and doc["paused"] is True
+    assert doc["parked"] is True
     assert client.post("/api/sessions/c/park",
                        headers=KEY).status_code == 409
     assert client.post("/api/sessions/d/park",
                        headers=KEY).status_code == 200
     assert client.post("/api/sessions/d/park",
                        headers=KEY).status_code == 409
+
+
+def test_resume_parked_in_flight_is_noop_success(client):
+    # Regression (2026-11-25): the operator tapped Resume on the parked
+    # Clock card; the first resume cleared paused but the card
+    # still showed Parked + Resume until the daemon's next cycle,
+    # and the second tap 409'd ("cannot resume a session in state
+    # queued") even though the resume had taken effect.
+    assert client.post("/api/sessions/d/park",
+                       headers=KEY).status_code == 200
+    assert client.post("/api/sessions/d/resume",
+                       headers=KEY).status_code == 200
+    doc = client.fake.docs["d"]
+    assert doc["paused"] is False and doc["parked"] is True
+    # Second resume while the daemon has not yet run: 200, and
+    # the display reads Resuming with no Parked label.
+    assert client.post("/api/sessions/d/resume",
+                       headers=KEY).status_code == 200
+    assert queuelib.display_status(doc) == ("queued", "Resuming")
+    body = client.get("/api/state", headers=KEY).get_json()
+    queued = {s["id"]: s for s in body["queued"]}
+    assert queued["d"]["display_label"] == "Resuming"
 
 
 def test_resume_accepts_parked_record(client):
