@@ -30,9 +30,10 @@ def provider_for(model):
 
 
 def model_label(model):
-    """Display label for a model id. A missing model is GLM (the
-    daemon's safe default); an unknown id shows as itself."""
-    model = model or GLM_MODEL
+    """Display label for a model id. A missing model is Muse
+    Coding (the default since 2026-11-25); an unknown id shows
+    as itself."""
+    model = model or MUSE_MODEL
     return MODELS.get(model, model)
 
 
@@ -56,6 +57,7 @@ def clean(doc, thread_taken=False):
         "env": doc.get("env", ""),
         "state": doc.get("state", ""),
         "paused": bool(doc.get("paused")),
+        "parked": bool(doc.get("parked")),
         "position": doc.get("position", 0),
         "branch": ("t3/" + doc["branch_slug"]) if doc.get("branch_slug")
                   else "",
@@ -76,7 +78,7 @@ def clean(doc, thread_taken=False):
                     ([last_finish] if last_finish else []),
         "display_section": section,
         "display_label": sublabel,
-        "model": doc.get("model") or GLM_MODEL,
+        "model": doc.get("model") or MUSE_MODEL,
         "model_label": model_label(doc.get("model")),
         "provider": doc.get("provider") or provider_for(doc.get("model")),
         "start_requested": bool(doc.get("start_requested")),
@@ -182,9 +184,14 @@ def display_status(doc, now_ts=None, thread_taken=False):
     Returns (section, sublabel): section is "queued", "running",
     "finished", or "hidden".
     """
+    state = doc.get("state")
+    if doc.get("parked") and state == QUEUED:
+        # Parked beats settled: the hand-parked Clock record's
+        # thread was settled on purpose, and the record must
+        # still show in the queue as Parked, not vanish.
+        return ("queued", "Parked")
     if doc.get("thread_settled"):
         return ("hidden", "")
-    state = doc.get("state")
     if state == "cancelled":
         return ("hidden", "")
     if not doc.get("thread_id"):
@@ -265,6 +272,26 @@ def queued_sorted(sessions):
 
 def can_pause(doc):
     return doc.get("state") == QUEUED and not doc.get("paused")
+
+
+PARKABLE_STATES = ("finished", "failed", "closed", "quota_paused",
+                   QUEUED)
+
+
+def can_park(doc):
+    """Park brings a record at rest back to queued + paused.
+    Running/launching records are at work, not at rest, and a
+    record already parked cannot park again."""
+    return (doc.get("state") in PARKABLE_STATES
+            and not doc.get("parked"))
+
+
+def apply_park(doc):
+    """The park transition, exactly the hand-applied edit of
+    2026-11-25 on sess-677aeb4aa815. Thread, branch, scopes and
+    history are untouched."""
+    doc.update(state=QUEUED, paused=True, parked=True,
+               quota_blocked=False, quota_reset_at=None)
 
 
 def can_resume(doc):

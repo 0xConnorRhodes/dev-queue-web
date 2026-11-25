@@ -99,7 +99,7 @@ function esc(s) {
 function entryHtml(s, actions) {
   const badges = [
     s.external ? '<span class="badge">external</span>' : "",
-    s.paused ? '<span class="badge">paused</span>' : "",
+    s.parked ? '<span class="badge">Parked</span>' : (s.paused ? '<span class="badge">paused</span>' : ""),
     s.display_label ? `<span class="badge">${esc(s.display_label)}</span>` : "",
     // The model powering the session, on every card in every
     // section (queued, running, finished, reviewed).
@@ -137,7 +137,9 @@ function render(state) {
   } else {
     queued.innerHTML = state.queued.map(s => {
       const modelSelect = `<select data-model-select data-id="${esc(s.id)}" aria-label="Model">${MODELS.map(([m, label]) => `<option value="${esc(m)}" ${m === s.model ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`;
-      const actions = [
+      const actions = s.parked
+        ? `<button data-act="resume" data-id="${esc(s.id)}">Resume</button>`
+        : [
         modelSelect,
         `<button data-act="start" data-id="${esc(s.id)}">Start now</button>`,
         s.paused
@@ -147,7 +149,7 @@ function render(state) {
         `<button class="movebtn" data-act="down" data-id="${esc(s.id)}">↓</button>`,
         `<button data-act="cancel" data-id="${esc(s.id)}">Cancel</button>`,
       ].join("");
-      return `<div class="entry ${s.paused ? "paused" : ""}" draggable="true" data-id="${esc(s.id)}">
+      return `<div class="entry ${s.paused ? "paused" : ""}" draggable="${s.parked ? "false" : "true"}" data-id="${esc(s.id)}">
         <span class="drag">⠿</span>${entryHtml(s, actions)}</div>`;
     }).join("");
     wireDrag(queued);
@@ -156,7 +158,7 @@ function render(state) {
   const finished = document.getElementById("finished");
   finished.innerHTML = (state.finished || []).length
     ? state.finished.map(s => {
-        const actions = `<button data-act="review" data-id="${esc(s.id)}">Mark reviewed</button>`;
+        const actions = `<button data-act="review" data-id="${esc(s.id)}">Mark reviewed</button><button data-act="park" data-id="${esc(s.id)}">Park</button>`;
         return `<div class="entry">${entryHtml(s, actions)}</div>`;
       }).join("")
     : '<div class="empty">Nothing finished.</div>';

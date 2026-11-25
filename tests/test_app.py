@@ -651,9 +651,11 @@ def test_state_includes_model_fields_all_sections(client):
     client.fake.docs["d"]["model"] = "muse/muse-coding"
     body = client.get("/api/state", headers=KEY).get_json()
     queued = {s["id"]: s for s in body["queued"]}
-    # No model on the record displays as GLM (daemon safe default).
-    assert queued["a"]["model"] == "zai/glm-5.3-flash"
-    assert queued["a"]["model_label"] == "GLM-5.3-Flash"
+    # No model on the record displays as Muse Coding (the
+    # default since 2026-11-25).
+    assert queued["a"]["model"] == "muse/muse-coding"
+    assert queued["a"]["model_label"] == "Muse Coding"
+    assert queued["a"]["parked"] is False
     assert queued["a"]["start_requested"] is False
     running = body["running"][0]
     assert running["model"] == "muse/muse-coding"
@@ -731,3 +733,77 @@ def test_resume_pending_fallback_uses_latest_activity():
     assert queuelib.resume_pending(doc, NOW) is True
     doc["quota_reset_at"] = PAST_RESET
     assert queuelib.resume_pending(doc, NOW) is False
+
+
+# ------------------------------------------------------------ park
+
+def test_can_park_states():
+    for state in ("finished", "failed", "closed", "quota_paused",
+                  "queued"):
+        assert queuelib.can_park(sess("x", state=state))
+    for state in ("running", "launching", "cancelled"):
+        assert not queuelib.can_park(sess("x", state=state))
+    assert not queuelib.can_park(
+        sess("x", state="closed", parked=True))
+
+
+def test_park_route_transitions_record(client):
+    r = client.post("/api/sessions/d/park", headers=KEY)
+    assert r.status_code == 200
+    doc = client.fake.docs["d"]
+    assert doc["state"] == "queued"
+    assert doc["paused"] is True and doc["parked"] is True
+    assert doc["quota_blocked"] is False
+    assert doc["quota_reset_at"] is None
+    # It now shows in the queue as Parked.
+    body = client.get("/api/state", headers=KEY).get_json()
+    queued = {s["id"]: s for s in body["queued"]}
+    assert queued["d"]["display_label"] == "Parked"
+    assert queued["d"]["parked"] is True
+    assert "d" not in {s["id"] for s in body["finished"]}
+
+
+def test_park_route_rejects_running_and_repark(client):
+    assert client.post("/api/sessions/c/park",
+                       headers=KEY).status_code == 409
+    assert client.post("/api/sessions/d/park",
+                       headers=KEY).status_code == 200
+    assert client.post("/api/sessions/d/park",
+                       headers=KEY).status_code == 409
+
+
+def test_resume_accepts_parked_record(client):
+    assert client.post("/api/sessions/d/park",
+                       headers=KEY).status_code == 200
+    r = client.post("/api/sessions/d/resume", headers=KEY)
+    assert r.status_code == 200
+    doc = client.fake.docs["d"]
+    assert doc["paused"] is False
+    # The parked marker stays until the daemon resumes the
+    # existing thread and clears it.
+    assert doc["parked"] is True
+
+
+def test_hand_parked_clock_record_displays_parked(client):
+    # The exact record the manager wrote by hand on 2026-11-25 for
+    # sess-677aeb4aa815: queued, paused, parked, thread settled.
+    client.fake.docs["sess-677aeb4aa815"] = sess(
+        "sess-677aeb4aa815", state="queued", paused=True,
+        parked=True, thread_id="mcp:4f0ac3bf",
+        thread_settled=True, quota_blocked=False,
+        quota_reset_at=None)
+    assert queuelib.display_status(
+        client.fake.docs["sess-677aeb4aa815"]) == ("queued", "Parked")
+    body = client.get("/api/state", headers=KEY).get_json()
+    queued = {s["id"]: s for s in body["queued"]}
+    rec = queued["sess-677aeb4aa815"]
+    assert rec["display_label"] == "Parked" and rec["parked"] is True
+    assert rec["display_section"] == "queued"
+
+
+def test_ordinary_paused_is_not_parked(client):
+    body = client.get("/api/state", headers=KEY).get_json()
+    queued = {s["id"]: s for s in body["queued"]}
+    assert queued["b"]["paused"] is True
+    assert queued["b"]["parked"] is False
+    assert queued["b"]["display_label"] != "Parked"

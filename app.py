@@ -273,6 +273,15 @@ def pause(session_id):
                    lambda d: d.update(paused=True), "pause")
 
 
+@app.route("/api/sessions/<path:session_id>/park", methods=["POST"])
+@require_api_key
+def park(session_id):
+    # Park only edits the record. Settling the thread and, on
+    # resume, restarting it are the daemon's job (it owns T3).
+    return _action(session_id, queuelib.can_park,
+                   queuelib.apply_park, "park")
+
+
 @app.route("/api/sessions/<path:session_id>/resume", methods=["POST"])
 @require_api_key
 def resume(session_id):
