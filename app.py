@@ -6,10 +6,10 @@ the host's database provisioning), shared with the queue daemon and
 the manager's queue script.
 
 Shows the queue in its single order plus running and finished
-sessions, and lets the operator reorder, pause, resume, and cancel waiting
+sessions, and lets the operator reorder, park, resume, and cancel waiting
 entries, and set the daemon's target. All actions are per-entry; the
-daemon stays the only actor that launches or stops anything, and
-cancelling or pausing here never touches a running session.
+daemon stays the only actor that launches or stops anything. Park
+is the only hold; there is no pause.
 
 All API routes require the dedicated viewer key (DEV_QUEUE_API_KEY,
 injected as DEV_QUEUE_API_KEY by the host). The index page embeds it
@@ -266,13 +266,6 @@ def _action(session_id, guard, apply_fn, verb):
     return jsonify(queuelib.clean(doc))
 
 
-@app.route("/api/sessions/<path:session_id>/pause", methods=["POST"])
-@require_api_key
-def pause(session_id):
-    return _action(session_id, queuelib.can_pause,
-                   lambda d: d.update(paused=True), "pause")
-
-
 @app.route("/api/sessions/<path:session_id>/park", methods=["POST"])
 @require_api_key
 def park(session_id):
@@ -286,7 +279,7 @@ def park(session_id):
 @require_api_key
 def resume(session_id):
     return _action(session_id, queuelib.can_resume,
-                   lambda d: d.update(paused=False), "resume")
+                   queuelib.apply_resume, "resume")
 
 
 @app.route("/api/sessions/<path:session_id>/cancel", methods=["POST"])

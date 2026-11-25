@@ -56,8 +56,8 @@ def clean(doc, thread_taken=False):
         "title": doc.get("title", ""),
         "env": doc.get("env", ""),
         "state": doc.get("state", ""),
-        "paused": bool(doc.get("paused")),
         "parked": bool(doc.get("parked")),
+        "resume_requested": bool(doc.get("resume_requested")),
         "position": doc.get("position", 0),
         "branch": ("t3/" + doc["branch_slug"]) if doc.get("branch_slug")
                   else "",
@@ -185,11 +185,11 @@ def display_status(doc, now_ts=None, thread_taken=False):
     "finished", or "hidden".
     """
     state = doc.get("state")
-    if doc.get("parked") and state == QUEUED and not doc.get("paused"):
+    if state == QUEUED and doc.get("resume_requested"):
         # Resume already requested: the daemon resumes the
-        # existing thread and clears parked. Not "Parked" again,
-        # and no second Resume action (a repeat resume used to
-        # 409 in the app even though the first had taken effect).
+        # existing thread by follow-up. Not "Parked" again, and
+        # no second Resume action (a repeat resume used to 409
+        # in the app even though the first had taken effect).
         return ("queued", "Resuming")
     if doc.get("parked") and state == QUEUED:
         # Parked beats settled: the hand-parked Clock record's
@@ -276,16 +276,13 @@ def queued_sorted(sessions):
                   key=lambda s: s.get("position", 0))
 
 
-def can_pause(doc):
-    return doc.get("state") == QUEUED and not doc.get("paused")
-
-
 PARKABLE_STATES = ("running", "failed", "closed", "quota_paused",
                    QUEUED)
 
 
 def can_park(doc):
-    """Park brings a record back to queued + paused + parked.
+    """Park brings a record back to queued + parked. Park is
+    the only hold (pause was folded into it 2026-11-25).
     Running records park too; finished records do not (their
     work is done, there is nothing to park). A record already
     parked cannot park again."""
@@ -297,18 +294,28 @@ def apply_park(doc):
     """The park transition, exactly the hand-applied edit of
     2026-11-25 on sess-677aeb4aa815. Thread, branch, scopes and
     history are untouched."""
-    doc.update(state=QUEUED, paused=True, parked=True,
+    doc.update(state=QUEUED, paused=False, parked=True,
+               resume_requested=False,
                quota_blocked=False, quota_reset_at=None)
 
 
 def can_resume(doc):
-    # A parked record whose paused flag already cleared is a
-    # resume in flight (the daemon has not run its cycle yet):
-    # resuming it again is a no-op success, not a 409. The parked
-    # marker is what distinguishes that from an ordinary queued
-    # record that was never paused.
+    # Resume is unpark. A record whose resume is already in
+    # flight (resume_requested set, daemon has not run yet)
+    # accepts a repeat resume as a no-op success, not a 409.
     return (doc.get("state") == QUEUED
-            and (bool(doc.get("paused")) or bool(doc.get("parked"))))
+            and (bool(doc.get("parked"))
+                 or bool(doc.get("resume_requested"))))
+
+
+def apply_resume(doc):
+    """Unpark. With a thread, the daemon resumes it by
+    follow-up, signalled by resume_requested; without one the
+    record simply returns to normal queue eligibility."""
+    doc["parked"] = False
+    doc["paused"] = False
+    if doc.get("thread_id"):
+        doc["resume_requested"] = True
 
 
 def can_cancel(doc):

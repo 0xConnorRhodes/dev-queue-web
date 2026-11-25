@@ -14,7 +14,7 @@
   .entry { border: 1px solid #8885; border-radius: 8px; padding: .6rem .8rem; margin: .5rem 0; background: #8881; }
   .entry .title { font-weight: 600; }
   .meta { font-size: .85rem; opacity: .75; }
-  .paused { opacity: .55; }
+  .parked { opacity: .55; }
   .badge { font-size: .72rem; border: 1px solid #8888; border-radius: 999px; padding: .05rem .5rem; margin-left: .4rem; }
   button { cursor: pointer; margin-right: .3rem; }
   .actions button { height: 2rem; }
@@ -99,7 +99,7 @@ function esc(s) {
 function entryHtml(s, actions) {
   const badges = [
     s.external ? '<span class="badge">external</span>' : "",
-    s.parked ? '<span class="badge">Parked</span>' : (s.paused ? '<span class="badge">paused</span>' : ""),
+    s.parked ? '<span class="badge">Parked</span>' : "",
     s.display_label ? `<span class="badge">${esc(s.display_label)}</span>` : "",
     // The model powering the session, on every card in every
     // section (queued, running, finished, reviewed).
@@ -138,18 +138,18 @@ function render(state) {
     queued.innerHTML = state.queued.map(s => {
       const modelSelect = `<select data-model-select data-id="${esc(s.id)}" aria-label="Model">${MODELS.map(([m, label]) => `<option value="${esc(m)}" ${m === s.model ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`;
       const actions = s.parked
-        ? (s.paused ? `<button data-act="resume" data-id="${esc(s.id)}">Resume</button>` : "")
+        ? `<button data-act="resume" data-id="${esc(s.id)}">Resume</button><button data-act="start" data-id="${esc(s.id)}">Start now</button>`
+        : s.resume_requested
+        ? ""
         : [
         modelSelect,
         `<button data-act="start" data-id="${esc(s.id)}">Start now</button>`,
-        s.paused
-          ? `<button data-act="resume" data-id="${esc(s.id)}">Resume</button>`
-          : `<button data-act="pause" data-id="${esc(s.id)}">Pause</button>`,
+        `<button data-act="park" data-id="${esc(s.id)}">Park</button>`,
         `<button class="movebtn" data-act="up" data-id="${esc(s.id)}">↑</button>`,
         `<button class="movebtn" data-act="down" data-id="${esc(s.id)}">↓</button>`,
         `<button data-act="cancel" data-id="${esc(s.id)}">Cancel</button>`,
       ].join("");
-      return `<div class="entry ${s.paused ? "paused" : ""}" draggable="${s.parked ? "false" : "true"}" data-id="${esc(s.id)}">
+      return `<div class="entry ${s.parked ? "parked" : ""}" draggable="${s.parked ? "false" : "true"}" data-id="${esc(s.id)}">
         <span class="drag">⠿</span>${entryHtml(s, actions)}</div>`;
     }).join("");
     wireDrag(queued);

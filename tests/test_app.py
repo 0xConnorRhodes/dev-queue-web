@@ -15,9 +15,9 @@ import queuelib  # noqa: E402
 import app as app_module  # noqa: E402
 
 
-def sess(_id, state="queued", position=10, paused=False, **kw):
+def sess(_id, state="queued", position=10, parked=False, **kw):
     doc = {"_id": _id, "type": "session", "title": _id, "env": "host-b",
-           "state": state, "position": position, "paused": paused,
+           "state": state, "position": position, "parked": parked,
            "branch_slug": _id, "scopes": [], "_rev": "1-x"}
     doc.update(kw)
     return doc
@@ -26,10 +26,8 @@ def sess(_id, state="queued", position=10, paused=False, **kw):
 # ------------------------------------------------------------ queuelib
 
 def test_guards():
-    assert queuelib.can_pause(sess("a"))
-    assert not queuelib.can_pause(sess("a", paused=True))
-    assert not queuelib.can_pause(sess("a", state="running"))
-    assert queuelib.can_resume(sess("a", paused=True))
+    assert not hasattr(queuelib, "can_pause")
+    assert queuelib.can_resume(sess("a", parked=True))
     assert queuelib.can_cancel(sess("a"))
     assert not queuelib.can_cancel(sess("a", state="running"))
 
@@ -73,7 +71,7 @@ def client(monkeypatch):
         {"_id": "config", "type": "config", "target": 3,
          "enabled": False, "_rev": "1-x"},
         sess("a", position=10),
-        sess("b", position=20, paused=True),
+        sess("b", position=20),
         sess("c", state="running", position=0, thread_id="t-c"),
         sess("d", state="finished", position=0, thread_id="t-d"),
     ]
@@ -235,13 +233,15 @@ def test_display_status_dead_failed_thread_is_finished():
              "running", "waiting for token reset")
 
 
-def test_pause_resume_cancel(client):
+def test_park_resume_cancel(client):
     r = client.post("/api/sessions/a/pause", headers=KEY, json={})
-    assert r.status_code == 200 and r.get_json()["paused"] is True
-    r = client.post("/api/sessions/a/pause", headers=KEY, json={})
+    assert r.status_code == 404  # pause route removed; park is the only hold
+    r = client.post("/api/sessions/a/park", headers=KEY, json={})
+    assert r.status_code == 200 and r.get_json()["parked"] is True
+    r = client.post("/api/sessions/a/park", headers=KEY, json={})
     assert r.status_code == 409
     r = client.post("/api/sessions/a/resume", headers=KEY, json={})
-    assert r.status_code == 200 and r.get_json()["paused"] is False
+    assert r.status_code == 200 and r.get_json()["parked"] is False
     r = client.post("/api/sessions/c/cancel", headers=KEY, json={})
     assert r.status_code == 409  # running sessions are never cancelled
     r = client.post("/api/sessions/b/cancel", headers=KEY, json={})
@@ -753,7 +753,7 @@ def test_park_route_transitions_record(client):
     assert r.status_code == 200
     doc = client.fake.docs["e"]
     assert doc["state"] == "queued"
-    assert doc["paused"] is True and doc["parked"] is True
+    assert doc["parked"] is True
     assert doc["quota_blocked"] is False
     assert doc["quota_reset_at"] is None
     # It now shows in the queue as Parked.
@@ -780,7 +780,7 @@ def test_park_route_accepts_running_and_rejects_repark(client):
     r = client.post("/api/sessions/c/park", headers=KEY)
     assert r.status_code == 200
     doc = client.fake.docs["c"]
-    assert doc["state"] == "queued" and doc["paused"] is True
+    assert doc["state"] == "queued"
     assert doc["parked"] is True
     assert client.post("/api/sessions/c/park",
                        headers=KEY).status_code == 409
@@ -802,7 +802,7 @@ def test_resume_parked_in_flight_is_noop_success(client):
     assert client.post("/api/sessions/e/resume",
                        headers=KEY).status_code == 200
     doc = client.fake.docs["e"]
-    assert doc["paused"] is False and doc["parked"] is True
+    assert doc["parked"] is False and doc["resume_requested"] is True
     # Second resume while the daemon has not yet run: 200, and
     # the display reads Resuming with no Parked label.
     assert client.post("/api/sessions/e/resume",
@@ -820,17 +820,17 @@ def test_resume_accepts_parked_record(client):
     r = client.post("/api/sessions/e/resume", headers=KEY)
     assert r.status_code == 200
     doc = client.fake.docs["e"]
-    assert doc["paused"] is False
-    # The parked marker stays until the daemon resumes the
-    # existing thread and clears it.
-    assert doc["parked"] is True
+    assert doc["parked"] is False
+    # With a thread, resume is signalled for the daemon's
+    # resume-by-follow-up path.
+    assert doc["resume_requested"] is True
 
 
 def test_hand_parked_clock_record_displays_parked(client):
     # The exact record the manager wrote by hand on 2026-11-25 for
     # sess-677aeb4aa815: queued, paused, parked, thread settled.
     client.fake.docs["sess-677aeb4aa815"] = sess(
-        "sess-677aeb4aa815", state="queued", paused=True,
+        "sess-677aeb4aa815", state="queued",
         parked=True, thread_id="mcp:4f0ac3bf",
         thread_settled=True, quota_blocked=False,
         quota_reset_at=None)
@@ -843,9 +843,9 @@ def test_hand_parked_clock_record_displays_parked(client):
     assert rec["display_section"] == "queued"
 
 
-def test_ordinary_paused_is_not_parked(client):
+def test_ordinary_queued_is_not_parked(client):
     body = client.get("/api/state", headers=KEY).get_json()
     queued = {s["id"]: s for s in body["queued"]}
-    assert queued["b"]["paused"] is True
+    assert "paused" not in queued["b"]
     assert queued["b"]["parked"] is False
     assert queued["b"]["display_label"] != "Parked"
