@@ -738,19 +738,20 @@ def test_resume_pending_fallback_uses_latest_activity():
 # ------------------------------------------------------------ park
 
 def test_can_park_states():
-    for state in ("finished", "failed", "closed", "quota_paused",
-                  "queued", "running", "launching"):
+    for state in ("failed", "closed", "quota_paused",
+                  "queued", "running"):
         assert queuelib.can_park(sess("x", state=state))
-    for state in ("cancelled",):
+    for state in ("finished", "launching", "cancelled"):
         assert not queuelib.can_park(sess("x", state=state))
     assert not queuelib.can_park(
         sess("x", state="closed", parked=True))
 
 
 def test_park_route_transitions_record(client):
-    r = client.post("/api/sessions/d/park", headers=KEY)
+    client.fake.docs["e"] = sess("e", state="closed", position=0, thread_id="t-e")
+    r = client.post("/api/sessions/e/park", headers=KEY)
     assert r.status_code == 200
-    doc = client.fake.docs["d"]
+    doc = client.fake.docs["e"]
     assert doc["state"] == "queued"
     assert doc["paused"] is True and doc["parked"] is True
     assert doc["quota_blocked"] is False
@@ -758,12 +759,22 @@ def test_park_route_transitions_record(client):
     # It now shows in the queue as Parked.
     body = client.get("/api/state", headers=KEY).get_json()
     queued = {s["id"]: s for s in body["queued"]}
-    assert queued["d"]["display_label"] == "Parked"
-    assert queued["d"]["parked"] is True
-    assert "d" not in {s["id"] for s in body["finished"]}
+    assert queued["e"]["display_label"] == "Parked"
+    assert queued["e"]["parked"] is True
+    assert "e" not in {s["id"] for s in body["finished"]}
+
+
+def test_park_route_rejects_finished(client):
+    # a finished session's work is done;
+    # there is nothing to park. The backend refuses it, not
+    # just the buttons.
+    r = client.post("/api/sessions/d/park", headers=KEY)
+    assert r.status_code == 409
+    assert client.fake.docs["d"]["state"] == "finished"
 
 
 def test_park_route_accepts_running_and_rejects_repark(client):
+    client.fake.docs["e"] = sess("e", state="closed", position=0, thread_id="t-e")
     # Parking a running session: same record transition; the
     # daemon stops the live run.
     r = client.post("/api/sessions/c/park", headers=KEY)
@@ -773,40 +784,42 @@ def test_park_route_accepts_running_and_rejects_repark(client):
     assert doc["parked"] is True
     assert client.post("/api/sessions/c/park",
                        headers=KEY).status_code == 409
-    assert client.post("/api/sessions/d/park",
+    assert client.post("/api/sessions/e/park",
                        headers=KEY).status_code == 200
-    assert client.post("/api/sessions/d/park",
+    assert client.post("/api/sessions/e/park",
                        headers=KEY).status_code == 409
 
 
 def test_resume_parked_in_flight_is_noop_success(client):
+    client.fake.docs["e"] = sess("e", state="closed", position=0, thread_id="t-e")
     # Regression (2026-11-25): the operator tapped Resume on the parked
     # Clock card; the first resume cleared paused but the card
     # still showed Parked + Resume until the daemon's next cycle,
     # and the second tap 409'd ("cannot resume a session in state
     # queued") even though the resume had taken effect.
-    assert client.post("/api/sessions/d/park",
+    assert client.post("/api/sessions/e/park",
                        headers=KEY).status_code == 200
-    assert client.post("/api/sessions/d/resume",
+    assert client.post("/api/sessions/e/resume",
                        headers=KEY).status_code == 200
-    doc = client.fake.docs["d"]
+    doc = client.fake.docs["e"]
     assert doc["paused"] is False and doc["parked"] is True
     # Second resume while the daemon has not yet run: 200, and
     # the display reads Resuming with no Parked label.
-    assert client.post("/api/sessions/d/resume",
+    assert client.post("/api/sessions/e/resume",
                        headers=KEY).status_code == 200
     assert queuelib.display_status(doc) == ("queued", "Resuming")
     body = client.get("/api/state", headers=KEY).get_json()
     queued = {s["id"]: s for s in body["queued"]}
-    assert queued["d"]["display_label"] == "Resuming"
+    assert queued["e"]["display_label"] == "Resuming"
 
 
 def test_resume_accepts_parked_record(client):
-    assert client.post("/api/sessions/d/park",
+    client.fake.docs["e"] = sess("e", state="closed", position=0, thread_id="t-e")
+    assert client.post("/api/sessions/e/park",
                        headers=KEY).status_code == 200
-    r = client.post("/api/sessions/d/resume", headers=KEY)
+    r = client.post("/api/sessions/e/resume", headers=KEY)
     assert r.status_code == 200
-    doc = client.fake.docs["d"]
+    doc = client.fake.docs["e"]
     assert doc["paused"] is False
     # The parked marker stays until the daemon resumes the
     # existing thread and clears it.

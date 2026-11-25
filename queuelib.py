@@ -280,14 +280,15 @@ def can_pause(doc):
     return doc.get("state") == QUEUED and not doc.get("paused")
 
 
-PARKABLE_STATES = ("running", "launching", "finished", "failed", "closed", "quota_paused",
+PARKABLE_STATES = ("running", "failed", "closed", "quota_paused",
                    QUEUED)
 
 
 def can_park(doc):
     """Park brings a record back to queued + paused + parked.
-    Running and launching records park too (the daemon stops
-    the live run); a record already parked cannot park again."""
+    Running records park too; finished records do not (their
+    work is done, there is nothing to park). A record already
+    parked cannot park again."""
     return (doc.get("state") in PARKABLE_STATES
             and not doc.get("parked"))
 

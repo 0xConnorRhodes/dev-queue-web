@@ -158,7 +158,7 @@ function render(state) {
   const finished = document.getElementById("finished");
   finished.innerHTML = (state.finished || []).length
     ? state.finished.map(s => {
-        const actions = `<button data-act="review" data-id="${esc(s.id)}">Mark reviewed</button><button data-act="park" data-id="${esc(s.id)}">Park</button>`;
+        const actions = `<button data-act="review" data-id="${esc(s.id)}">Mark reviewed</button>`;
         return `<div class="entry">${entryHtml(s, actions)}</div>`;
       }).join("")
     : '<div class="empty">Nothing finished.</div>';
