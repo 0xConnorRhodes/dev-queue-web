@@ -233,6 +233,39 @@ def test_display_status_dead_failed_thread_is_finished():
              "running", "waiting for token reset")
 
 
+def test_display_status_token_reset_gated_on_quota_gated_models():
+    fresh = "2026-11-19T11:00:00Z"  # within FAILED_UNKNOWN_HOLD_SECS of NOW
+    glm_fresh = {"state": "failed", "thread_id": "t",
+                 "thread_status": "failed", "model": queuelib.GLM_MODEL,
+                 "finished_at": fresh, "updated_at": fresh}
+    assert queuelib.display_status(glm_fresh, NOW) == (
+        "running", "waiting for token reset")
+    assert queuelib.resume_pending(glm_fresh, NOW)
+    glm_reset = {"state": "running", "thread_id": "t",
+                 "thread_status": "failed", "model": "zai/glm-5.3",
+                 "quota_reset_at": FUTURE_RESET}
+    assert queuelib.display_status(glm_reset, NOW) == (
+        "running", "waiting for token reset")
+    muse_fresh = {**glm_fresh, "model": queuelib.MUSE_MODEL}
+    assert queuelib.display_status(muse_fresh, NOW) == (
+        "finished", "failed")
+    assert not queuelib.resume_pending(muse_fresh, NOW)
+    muse_quota = {"state": "failed", "thread_id": "t",
+                  "thread_status": "failed",
+                  "model": queuelib.MUSE_MODEL, "quota_blocked": True,
+                  "quota_reset_at": FUTURE_RESET,
+                  "finished_at": fresh, "updated_at": fresh}
+    assert queuelib.display_status(muse_quota, NOW) == (
+        "finished", "failed")
+    assert not queuelib.resume_pending(muse_quota, NOW)
+    muse_paused = {**muse_quota, "state": "quota_paused"}
+    assert queuelib.display_status(muse_paused, NOW) == (
+        "finished", "failed")
+    assert queuelib.is_quota_gated_model(queuelib.GLM_MODEL)
+    assert queuelib.is_quota_gated_model(None)
+    assert not queuelib.is_quota_gated_model(queuelib.MUSE_MODEL)
+
+
 def test_park_resume_cancel(client):
     r = client.post("/api/sessions/a/pause", headers=KEY, json={})
     assert r.status_code == 404  # pause route removed; park is the only hold

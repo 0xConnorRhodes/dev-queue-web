@@ -11,6 +11,7 @@ QUEUED = "queued"
 ACTIVE_STATES = ("launching", "running", "quota_paused")
 
 GLM_MODEL = "zai/glm-5.3-flash"
+GLM_MODELS = {"zai/glm-5.3-flash", "zai/glm-5.3", "zai/glm-5.4"}
 MUSE_MODEL = "muse/muse-coding"
 # Ordered dropdown options: (model, label, provider). All four run
 # under provider pi; GLM models are quota-gated, Muse is exempt
@@ -23,6 +24,19 @@ MODEL_OPTIONS = [
 ]
 MODELS = {m: label for m, label, _ in MODEL_OPTIONS}
 MODEL_PROVIDERS = {m: prov for m, _, prov in MODEL_OPTIONS}
+
+
+def is_quota_gated_model(model):
+    """Only GLM models wait on the Z.ai token reset. A missing
+    model counts as gated (safe default, matching the daemon's
+    is_glm_model for external/discovered records). Any explicit
+    non-GLM model, notably muse/muse-coding, is exempt: it can
+    never be waiting for a GLM token reset."""
+    return not model or model in GLM_MODELS
+
+
+def is_quota_gated(doc):
+    return is_quota_gated_model((doc or {}).get("model"))
 
 
 def provider_for(model):
@@ -125,7 +139,13 @@ def _parse_iso(s):
 
 
 def resume_pending(doc, now_ts=None):
-    """Whether a failed session's token-reset resume is pending."""
+    """Whether a failed session's token-reset resume is pending.
+
+    Gated on quota-gated (GLM) models only: a non-GLM session
+    returns False no matter what its timestamps or quota fields
+    say, so display_status falls through to finished/failed."""
+    if not is_quota_gated(doc):
+        return False
     import time
     if now_ts is None:
         now_ts = time.time()
