@@ -208,8 +208,11 @@ def state():
     finished.sort(key=lambda s: s.get("finished_at") or "",
                   reverse=True)
     # Reviewed is the operator's manual layer on finished records: a
-    # reviewed_at mark set here, read here, and never touched by the
-    # daemon or the manager. Newest review first.
+    # reviewed_at mark set here. Since 2026-11-28 the mark is also
+    # the daemon's close trigger: on its next poll the daemon
+    # closes a state-finished reviewed record and wakes the owning
+    # chat to settle and archive the thread, so a reviewed record
+    # shows here only until that poll lands. Newest review first.
     reviewed = [s for s in sessions
                 if s["display_section"] == "finished"
                 and s.get("reviewed_at")]

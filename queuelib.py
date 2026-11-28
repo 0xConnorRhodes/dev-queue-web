@@ -352,8 +352,9 @@ def can_start(doc):
 
 def can_review(doc, thread_taken=False):
     """The operator's reviewed layer: a manual mark on finished records
-    only. It never changes the record's lifecycle state or anything
-    the daemon reads; reviewed_at is set here and read here.
+    only. Setting reviewed_at here does not itself change the
+    record's lifecycle state; the daemon reads the mark on its
+    next poll and closes a state-finished record (2026-11-28).
     """
     return display_status(doc, thread_taken=thread_taken)[0] \
         == "finished" and not doc.get("reviewed_at")
