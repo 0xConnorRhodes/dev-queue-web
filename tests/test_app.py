@@ -207,7 +207,9 @@ def test_display_status_dead_failed_thread_is_finished():
     # past, Pi long gone) showed as TWO sessions "waiting for
     # token reset" because two closed records point at it, and the
     # rule labelled any failed thread as waiting forever. A dead
-    # failed thread is finished, as failed.
+    # failed thread is not waiting. Closed records show as a
+    # finished round, as failed; an open quota_paused record
+    # shows in the Failed section (2026-11-29).
     for doc in (
             # Closed record carrying the stored reset.
             {"state": "closed", "thread_id": "t",
@@ -217,14 +219,16 @@ def test_display_status_dead_failed_thread_is_finished():
             {"state": "closed", "thread_id": "t",
              "thread_status": "failed", "quota_blocked": None,
              "quota_reset_at": None,
-             "finished_at": "2026-11-18T15:58:21Z"},
-            # A quota_paused record whose reset is long past: the
-            # daemon's backstop had its chance; it is not waiting.
-            {"state": "quota_paused", "thread_id": "t",
-             "thread_status": "failed",
-             "quota_reset_at": PAST_RESET}):
+             "finished_at": "2026-11-18T15:58:21Z"}):
         assert queuelib.display_status(doc, NOW) == (
             "finished", "failed")
+    # A quota_paused record whose reset is long past: the
+    # daemon's backstop had its chance; it is not waiting, it
+    # is failed.
+    assert queuelib.display_status(
+        {"state": "quota_paused", "thread_id": "t",
+         "thread_status": "failed",
+         "quota_reset_at": PAST_RESET}, NOW) == ("failed", "failed")
     # Within the grace window after the reset it is still waiting.
     assert queuelib.display_status(
         {"state": "closed", "thread_id": "t",
@@ -248,7 +252,7 @@ def test_display_status_token_reset_gated_on_quota_gated_models():
         "running", "waiting for token reset")
     muse_fresh = {**glm_fresh, "model": queuelib.MUSE_MODEL}
     assert queuelib.display_status(muse_fresh, NOW) == (
-        "finished", "failed")
+        "failed", "failed")
     assert not queuelib.resume_pending(muse_fresh, NOW)
     muse_quota = {"state": "failed", "thread_id": "t",
                   "thread_status": "failed",
@@ -256,11 +260,11 @@ def test_display_status_token_reset_gated_on_quota_gated_models():
                   "quota_reset_at": FUTURE_RESET,
                   "finished_at": fresh, "updated_at": fresh}
     assert queuelib.display_status(muse_quota, NOW) == (
-        "finished", "failed")
+        "failed", "failed")
     assert not queuelib.resume_pending(muse_quota, NOW)
     muse_paused = {**muse_quota, "state": "quota_paused"}
     assert queuelib.display_status(muse_paused, NOW) == (
-        "finished", "failed")
+        "failed", "failed")
     assert queuelib.is_quota_gated_model(queuelib.GLM_MODEL)
     assert queuelib.is_quota_gated_model(None)
     assert not queuelib.is_quota_gated_model(queuelib.MUSE_MODEL)
@@ -358,6 +362,52 @@ def test_state_dead_failed_thread_shows_finished(client):
     assert all(s["id"] != "e" for s in body["running"])
     finished = {s["id"]: s for s in body["finished"]}
     assert finished["e"]["display_label"] == "failed"
+
+
+def test_display_status_failed_section():
+    # Open failed records go to the Failed section, not Finished
+    # and not hidden, even with no thread or a dead thread.
+    assert queuelib.display_status(
+        {"state": "failed", "thread_id": "t",
+         "thread_status": "failed"}, NOW) == ("failed", "failed")
+    assert queuelib.display_status(
+        {"state": "failed"}) == ("failed", "failed")
+    assert not queuelib.can_review(
+        sess("x", state="failed", thread_id="t-x",
+             thread_status="failed"))
+
+
+def test_state_failed_section_above_finished(client):
+    # A failed record (state failed, dead thread) lists under
+    # failed, not finished or running, with its reason and
+    # thread id intact for the detail view. A reviewed_at mark
+    # does not hide it. Closing it (state closed) removes it
+    # from Failed: it becomes a finished round.
+    client.fake.docs["e"] = sess(
+        "e", state="failed", position=0, thread_id="t-e",
+        thread_status="failed", thread_settled=False,
+        finished_at="2026-11-20T00:00:00Z",
+        fail_reason="session run failed: boom",
+        reviewed_at="2026-11-20T01:00:00Z")
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert [s["id"] for s in body["failed"]] == ["e"]
+    assert body["failed"][0]["fail_reason"] == "session run failed: boom"
+    assert body["failed"][0]["thread_id"] == "t-e"
+    assert body["failed"][0]["display_section"] == "failed"
+    assert all(s["id"] != "e" for s in body["finished"])
+    assert all(s["id"] != "e" for s in body["running"])
+    assert all(s["id"] != "e" for s in body["reviewed"])
+    client.fake.docs["e"]["state"] = "closed"
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert body["failed"] == []
+
+
+def test_index_failed_header_above_finished(client):
+    page = client.get("/").get_data(as_text=True)
+    assert page.index("<h2>Failed</h2>") < page.index("<h2>Finished</h2>")
+    assert 'id="failed"' in page
+    assert "Nothing failed." in page
+    assert "Details" in page and "thread" in page
 
 
 # ------------------------------------------------------------ reviewed

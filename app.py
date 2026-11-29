@@ -202,6 +202,14 @@ def state():
     running = [s for s in sessions
                if s["display_section"] == "running"]
     running.sort(key=lambda s: s.get("launched_at") or "")
+    # Failed sits above Finished. Failed records stay listed
+    # regardless of any reviewed_at mark: nothing auto-hides
+    # them; they leave only when closed or retried (both close
+    # the record, which then displays as a finished round).
+    failed = [s for s in sessions
+              if s["display_section"] == "failed"]
+    failed.sort(key=lambda s: s.get("finished_at") or "",
+                reverse=True)
     finished = [s for s in sessions
                 if s["display_section"] == "finished"
                 and not s.get("reviewed_at")]
@@ -228,6 +236,7 @@ def state():
         "enabled": bool(cfg.get("enabled")),
         "queued": queued,
         "running": running,
+        "failed": failed,
         "finished": finished,
         "reviewed": reviewed,
         "token_reset": queuelib.format_token_reset(reset)

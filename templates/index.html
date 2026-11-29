@@ -26,6 +26,9 @@
   #reviewed summary { cursor: pointer; }
   input[type=number] { width: 3.5rem; }
   .fail { color: #c0392b; }
+  .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  details.detail { margin-top: .3rem; font-size: .85rem; }
+  details.detail summary { cursor: pointer; }
   .notice { border: 1px solid #b8860b; border-radius: 8px; padding: .5rem .8rem;
             margin: .6rem 0; font-weight: 600; }
   .glm-line { font-weight: 600; margin: .3rem 0 .2rem; }
@@ -37,7 +40,8 @@
 <h1>Dev session queue</h1>
 <div id="glm-tokens" class="glm-line">GLM tokens: …</div>
 <p class="meta">Running includes sessions waiting for the token reset: their work is not
-done and they resume at the reset, so they keep their queue slot. Finished means the
+done and they resume at the reset, so they keep their queue slot. Failed means the
+session failed; it stays here until it is closed or retried. Finished means the
 work is complete. Reviewed means the operator has checked it over. Settled sessions are not shown.</p>
 <div id="token-reset" class="notice" hidden></div>
 <div class="bar">
@@ -56,6 +60,9 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
 
 <h2>Running</h2>
 <div id="running"></div>
+
+<h2>Failed</h2>
+<div id="failed"></div>
 
 <h2>Finished</h2>
 <div id="finished"></div>
@@ -109,8 +116,15 @@ function entryHtml(s, actions) {
   const meta = [esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
   const fin = (s.display_section === "finished" && s.finished_at)
     ? `<div class="meta">completed ${esc(s.finished_at)}</div>` : "";
+  const fail = s.display_section === "failed" ? [
+    s.finished_at ? `<div class="meta">failed ${esc(s.finished_at)}</div>` : "",
+    s.fail_reason ? `<div class="meta fail truncate">${esc(s.fail_reason)}</div>` : "",
+    `<details class="detail"><summary>Details</summary>` +
+      (s.fail_reason ? `<div class="fail">${esc(s.fail_reason)}</div>` : "") +
+      `<div class="meta">thread ${esc(s.thread_id || "")}</div></details>`,
+  ].join("") : "";
   return `<div class="title">${esc(s.title)}${badges}</div>
-          <div class="meta">${meta}</div>${fin}
+          <div class="meta">${meta}</div>${fin}${fail}
           <div class="actions">${actions || ""}</div>`;
 }
 
@@ -154,6 +168,14 @@ function render(state) {
     }).join("");
     wireDrag(queued);
   }
+
+  const failed = document.getElementById("failed");
+  failed.innerHTML = (state.failed || []).length
+    ? state.failed.map(s => {
+        const actions = `<button data-act="park" data-id="${esc(s.id)}">Park</button>`;
+        return `<div class="entry">${entryHtml(s, actions)}</div>`;
+      }).join("")
+    : '<div class="empty">Nothing failed.</div>';
 
   const finished = document.getElementById("finished");
   finished.innerHTML = (state.finished || []).length

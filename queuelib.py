@@ -189,7 +189,8 @@ def display_status(doc, now_ts=None, thread_taken=False):
 
     A failed thread counts as waiting for the reset only while
     that resume is genuinely pending (see resume_pending); a dead
-    failed thread shows as finished, with sublabel "failed".
+    failed thread shows in the Failed section, sublabel "failed",
+    unless its record is already closed (a finished round).
 
     A closed record is an archived round, but it may still be the
     live thread's ONLY tracker: a chat follow-up can resume its
@@ -202,7 +203,11 @@ def display_status(doc, now_ts=None, thread_taken=False):
     token wait is decided before this rule either way.
 
     Returns (section, sublabel): section is "queued", "running",
-    "finished", or "hidden".
+    "failed", "finished", or "hidden". A dead failed session
+    shows under "failed" (not Finished) until the operator closes it
+    (state becomes "closed", which shows as its finished round)
+    or retries it (the retry closes the old record and enqueues
+    a fresh copy). Nothing auto-hides a failed record.
     """
     state = doc.get("state")
     if state == QUEUED and doc.get("resume_requested"):
@@ -223,16 +228,23 @@ def display_status(doc, now_ts=None, thread_taken=False):
     if not doc.get("thread_id"):
         if state in ("queued", "launching"):
             return ("queued", "")
+        if state == "failed":
+            return ("failed", "failed")
+        if state == "quota_paused" and not resume_pending(doc, now_ts):
+            return ("failed", "failed")
         return ("hidden", "")
     if state == "quota_paused":
         if resume_pending(doc, now_ts):
             return ("running", "waiting for token reset")
-        return ("finished", "failed")
+        return ("failed", "failed")
     ts = doc.get("thread_status")
     if ts == "failed":
         if resume_pending(doc, now_ts):
             return ("running", "waiting for token reset")
-        return ("finished", "failed")
+        if state == "closed":
+            # Already closed/dismissed: its round is finished.
+            return ("finished", "failed")
+        return ("failed", "failed")
     if state == "closed" and thread_taken:
         failed = bool(doc.get("fail_reason")) or (
             (doc.get("finishes") or [{}])[-1].get("outcome")
@@ -246,7 +258,7 @@ def display_status(doc, now_ts=None, thread_taken=False):
     if state == "failed":
         if resume_pending(doc, now_ts):
             return ("running", "waiting for token reset")
-        return ("finished", "failed")
+        return ("failed", "failed")
     if state == "running":
         return ("running", "working")
     return ("finished", "")
