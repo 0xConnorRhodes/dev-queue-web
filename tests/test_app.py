@@ -404,9 +404,10 @@ def test_state_failed_section_above_finished(client):
 
 def test_index_failed_header_above_finished(client):
     page = client.get("/").get_data(as_text=True)
-    assert page.index("<h2>Failed</h2>") < page.index("<h2>Finished</h2>")
+    assert page.index('data-section="failed"') < page.index('data-section="finished"')
     assert 'id="failed"' in page
-    assert "Nothing failed." in page
+    # No empty placeholder: the Failed section is hidden when empty.
+    assert "Nothing failed." not in page
     assert "Details" in page and "thread" in page
 
 
@@ -486,18 +487,28 @@ def test_reviewed_sorted_newest_first(client):
 
 
 def test_index_renders_collapsed_gray_reviewed_section(client):
-    # The Reviewed section is a details element with no open
-    # attribute (collapsed by default; the 20s refresh must not
-    # re-collapse it, which is why render() only touches its inner
-    # list) and the whole section is grayed out via opacity.
+    # All five sections fold from their heading, like the Android
+    # app. Cold start: Queued/Running/Failed/Finished expanded,
+    # Reviewed collapsed. Fold state is in-page only, held in
+    # sectionOpen and reapplied by render(), so the 20s refresh
+    # does not reset it. Reviewed is grayed out via opacity.
     page = client.get("/").get_data(as_text=True)
     assert 'id="reviewed"' in page
     assert "Mark reviewed" in page and "Unreview" in page
-    import re
-    tag = re.search(r'<details id="reviewed"[^>]*>', page).group(0)
-    assert "open" not in tag
+    assert "sectionOpen = {queued: true, running: true, failed: true, finished: true, reviewed: false}" in page
+    for name in ("queued", "running", "failed", "finished", "reviewed"):
+        assert f'data-section="{name}"' in page
+        assert f'id="{name}-count"' in page
+        assert f'id="chevron-{name}"' in page
     assert "#reviewed { opacity" in page
     assert 'data-act="review"' in page and 'data-act="unreview"' in page
+    # Failed and Reviewed wrappers start hidden; render() unhides
+    # them only when their list is non-empty. Queued, Running and
+    # Finished headings always show.
+    assert 'id="section-failed" hidden' in page
+    assert 'id="reviewed" hidden' in page
+    assert 'getElementById("section-failed").hidden = !(state.failed || []).length' in page
+    assert "reviewed.hidden = !rlist.length" in page
     # The click wiring covers every section's buttons, including
     # Finished (regression: Finished buttons were left unwired).
     assert 'querySelectorAll("button[data-act]")' in page

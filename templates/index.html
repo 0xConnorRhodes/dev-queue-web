@@ -23,7 +23,8 @@
   .drag { cursor: grab; opacity: .6; margin-right: .4rem; }
   .empty { opacity: .6; font-style: italic; }
   #reviewed { opacity: .5; }
-  #reviewed summary { cursor: pointer; }
+  .section-heading { cursor: pointer; user-select: none; }
+  .chevron { display: inline-block; width: 1em; font-size: .8em; }
   input[type=number] { width: 3.5rem; }
   .fail { color: #c0392b; }
   .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -55,28 +56,54 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
   <button id="refresh">Refresh</button>
 </div>
 
-<h2>Queued</h2>
-<div id="queued"></div>
+<div class="section" id="section-queued">
+  <h2 class="section-heading" data-section="queued"><span class="chevron" id="chevron-queued">▼</span>Queued <span id="queued-count"></span></h2>
+  <div id="queued"></div>
+</div>
 
-<h2>Running</h2>
-<div id="running"></div>
+<div class="section" id="section-running">
+  <h2 class="section-heading" data-section="running"><span class="chevron" id="chevron-running">▼</span>Running <span id="running-count"></span></h2>
+  <div id="running"></div>
+</div>
 
-<h2>Failed</h2>
-<div id="failed"></div>
+<div class="section" id="section-failed" hidden>
+  <h2 class="section-heading" data-section="failed"><span class="chevron" id="chevron-failed">▼</span>Failed <span id="failed-count"></span></h2>
+  <div id="failed"></div>
+</div>
 
-<h2>Finished</h2>
-<div id="finished"></div>
+<div class="section" id="section-finished">
+  <h2 class="section-heading" data-section="finished"><span class="chevron" id="chevron-finished">▼</span>Finished <span id="finished-count"></span></h2>
+  <div id="finished"></div>
+</div>
 
-<details id="reviewed" hidden>
-  <summary>Reviewed <span id="reviewed-count"></span></summary>
-  <div id="reviewed-list"></div>
-</details>
+<div class="section" id="reviewed" hidden>
+  <h2 class="section-heading" data-section="reviewed"><span class="chevron" id="chevron-reviewed">▶</span>Reviewed <span id="reviewed-count"></span></h2>
+  <div id="reviewed-list" hidden></div>
+</div>
 
 <script>
 const API_KEY = {{ api_key | tojson }};
 const HEADERS = {"x-api-key": API_KEY, "Content-Type": "application/json"};
 // Dropdown options, in order; all run under provider pi (server sets it).
 const MODELS = [["muse/muse-coding", "Muse Coding"], ["zai/glm-5.3-flash", "GLM-5.3-Flash"], ["zai/glm-5.3", "GLM-5.3"], ["zai/glm-5.4", "GLM-5.4"]];
+
+// Fold state, in-page only (not persisted). Cold start matches the
+// Android app: Queued, Running, Failed and Finished expanded,
+// Reviewed collapsed. render() reapplies it, so the 20s refresh
+// does not reset folds.
+const sectionOpen = {queued: true, running: true, failed: true, finished: true, reviewed: false};
+const sectionBodies = {queued: "queued", running: "running", failed: "failed", finished: "finished", reviewed: "reviewed-list"};
+function applySection(name, count) {
+  const open = sectionOpen[name];
+  const body = document.getElementById(sectionBodies[name]);
+  if (body) body.hidden = !open;
+  const chev = document.getElementById("chevron-" + name);
+  if (chev) chev.textContent = open ? "▼" : "▶";
+  if (count !== undefined) document.getElementById(name + "-count").textContent = `(${count})`;
+}
+document.querySelectorAll(".section-heading").forEach(h => {
+  h.onclick = () => { const n = h.dataset.section; sectionOpen[n] = !sectionOpen[n]; applySection(n); };
+});
 
 async function api(path, body) {
   const opts = {headers: HEADERS};
@@ -140,11 +167,13 @@ function render(state) {
   notice.hidden = !state.token_reset;
   notice.textContent = state.token_reset || "";
 
+  applySection("running", state.running.length);
   const running = document.getElementById("running");
   running.innerHTML = state.running.length
     ? state.running.map(s => `<div class="entry">${entryHtml(s, `<button data-act="park" data-id="${esc(s.id)}">Park</button>`)}</div>`).join("")
     : '<div class="empty">Nothing running.</div>';
 
+  applySection("queued", state.queued.length);
   const queued = document.getElementById("queued");
   if (!state.queued.length) {
     queued.innerHTML = '<div class="empty">Queue is empty.</div>';
@@ -169,14 +198,16 @@ function render(state) {
     wireDrag(queued);
   }
 
+  // Failed renders only when non-empty, heading included.
+  document.getElementById("section-failed").hidden = !(state.failed || []).length;
+  applySection("failed", (state.failed || []).length);
   const failed = document.getElementById("failed");
-  failed.innerHTML = (state.failed || []).length
-    ? state.failed.map(s => {
+  failed.innerHTML = (state.failed || []).map(s => {
         const actions = `<button data-act="park" data-id="${esc(s.id)}">Park</button>`;
         return `<div class="entry">${entryHtml(s, actions)}</div>`;
-      }).join("")
-    : '<div class="empty">Nothing failed.</div>';
+      }).join("");
 
+  applySection("finished", (state.finished || []).length);
   const finished = document.getElementById("finished");
   finished.innerHTML = (state.finished || []).length
     ? state.finished.map(s => {
@@ -188,8 +219,7 @@ function render(state) {
   const reviewed = document.getElementById("reviewed");
   const rlist = state.reviewed || [];
   reviewed.hidden = !rlist.length;
-  document.getElementById("reviewed-count").textContent =
-    rlist.length ? `(${rlist.length})` : "";
+  applySection("reviewed", rlist.length);
   document.getElementById("reviewed-list").innerHTML = rlist.map(s => {
     const actions = `<button data-act="unreview" data-id="${esc(s.id)}">Unreview</button>`;
     return `<div class="entry">${entryHtml(s, actions)}</div>`;
