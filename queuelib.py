@@ -43,6 +43,108 @@ def provider_for(model):
     return MODEL_PROVIDERS.get(model, "pi")
 
 
+# Named-project registry, mirroring the daemon's PROJECTS
+# (dev_queue.py). Records store the resolved
+# values; records written before the registry have no project
+# fields and use the default project. Keep the two registries in sync.
+PROJECTS = {
+    "example-project": {
+        "name": "example-project",
+        "project_id": "00000000-0000-0000-0000-000000000000",
+        "project_path": "/home/example/code/example-project",
+    },
+    "project-a": {
+        "name": "project-a",
+        "project_id": "mcp:00000000-0000-0000-0000-000000000000",
+        "project_path": "/home/example/code/project-a",
+    },
+}
+PROJECT_NAMES = list(PROJECTS)
+
+
+def project_name_for(doc):
+    doc = doc or {}
+    name = doc.get("project") or doc.get("project_name")
+    if name in PROJECTS:
+        return name
+    pid = (doc.get("project_id") or "").removeprefix("mcp:")
+    for entry in PROJECTS.values():
+        if pid and entry["project_id"].removeprefix("mcp:") == pid:
+            return entry["name"]
+        if doc.get("project_path") == entry["project_path"]:
+            return entry["name"]
+    return name or "example-project"
+
+
+def build_enqueue_record(sessions, *, title, brief, branch_slug,
+                         env="host-a", project=None, scopes=None,
+                         owning_chat_id=None, model=None,
+                         urgent=False):
+    """A new queued session record for the enqueue form, or raise
+    ValueError. Same rules as the daemon CLI's builder: the
+    duplicate branch-slug guard is per project, and the record
+    stores the project's resolved values."""
+    import uuid
+    from datetime import datetime, timezone
+    entry = PROJECTS.get(project or "example-project")
+    if entry is None:
+        raise ValueError(f"unknown project: {project!r} (known: "
+                         + ", ".join(sorted(PROJECTS)) + ")")
+    for s in sessions:
+        if s.get("state") in ("closed", "cancelled"):
+            continue
+        if s.get("branch_slug") == branch_slug and \
+                project_name_for(s) == entry["name"]:
+            raise ValueError(
+                f"an open entry already has branch slug "
+                f"{branch_slug!r} in project {entry['name']}: "
+                f"{s.get('_id')}")
+    queued_positions = [s.get("position", 0) for s in sessions
+                        if s.get("state") == QUEUED]
+    if urgent:
+        position = (min(queued_positions) - 10) if queued_positions else 10
+    else:
+        position = (max(queued_positions) + 10) if queued_positions else 10
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {
+        "_id": "sess-" + uuid.uuid4().hex[:12],
+        "type": "session",
+        "title": title,
+        "brief": brief,
+        "env": env,
+        "project": entry["name"],
+        "project_name": entry["name"],
+        "project_id": entry["project_id"],
+        "project_path": entry["project_path"],
+        "repo_path": entry["project_path"],
+        "branch_slug": branch_slug,
+        "scopes": list(scopes or []),
+        "owning_chat_id": owning_chat_id,
+        "provider": provider_for(model),
+        "model": model or MUSE_MODEL,
+        "state": QUEUED,
+        "paused": False,
+        "parked": False,
+        "position": position,
+        "external": False,
+        "thread_id": None,
+        "thread_status": None,
+        "thread_settled": False,
+        "created_at": stamp,
+        "updated_at": stamp,
+        "launched_at": None,
+        "finished_at": None,
+        "finishes": [],
+        "wake_sent": False,
+        "launch_attempts": 0,
+        "quota_blocked": False,
+        "quota_reset_at": None,
+        "resume_requested": False,
+        "start_requested": bool(urgent),
+        "fail_reason": None,
+    }
+
+
 def model_label(model):
     """Display label for a model id. A missing model is Muse
     Coding (the default since 2026-11-25); an unknown id shows
@@ -68,6 +170,9 @@ def clean(doc, thread_taken=False):
     return {
         "id": doc.get("_id"),
         "title": doc.get("title", ""),
+        "project": project_name_for(doc),
+        "project_id": doc.get("project_id"),
+        "project_path": doc.get("project_path"),
         "env": doc.get("env", ""),
         "state": doc.get("state", ""),
         "parked": bool(doc.get("parked")),

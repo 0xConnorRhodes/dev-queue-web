@@ -245,6 +245,46 @@ def state():
     })
 
 
+@app.route("/api/projects", methods=["GET"])
+@require_api_key
+def projects():
+    return jsonify({"projects": queuelib.PROJECT_NAMES})
+
+
+@app.route("/api/enqueue", methods=["POST"])
+@require_api_key
+def enqueue():
+    body = request.get_json(force=True, silent=True) or {}
+    title = (body.get("title") or "").strip()
+    brief = body.get("brief") or ""
+    branch_slug = (body.get("branch_slug") or "").strip()
+    if not title or not brief or not branch_slug:
+        return jsonify({"error": "title, brief and branch_slug "
+                                 "are required"}), 400
+    model = body.get("model") or queuelib.MUSE_MODEL
+    if model not in queuelib.MODELS:
+        return jsonify({"error": "model must be one of: "
+                                 + ", ".join(sorted(queuelib.MODELS))
+                                 + f"; got {model!r}"}), 400
+    scopes = body.get("scopes") or []
+    if isinstance(scopes, str):
+        scopes = [s.strip() for s in scopes.split(",") if s.strip()]
+    db = _db()
+    try:
+        record = queuelib.build_enqueue_record(
+            _sessions(db), title=title, brief=brief,
+            branch_slug=branch_slug,
+            env=body.get("env") or "host-a",
+            project=body.get("project") or "example-project",
+            scopes=scopes,
+            owning_chat_id=body.get("owning_chat_id"),
+            model=model, urgent=bool(body.get("urgent")))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    db.update(record)
+    return jsonify(queuelib.clean(record)), 201
+
+
 @app.route("/api/config", methods=["POST"])
 @require_api_key
 def set_config():

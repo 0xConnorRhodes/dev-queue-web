@@ -56,6 +56,30 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
   <button id="refresh">Refresh</button>
 </div>
 
+<details id="enqueue-box">
+  <summary>Enqueue a session</summary>
+  <div style="margin-top:.5rem">
+    <div><input id="enq-title" placeholder="Title" size="48"></div>
+    <div><textarea id="enq-brief" placeholder="Brief" rows="4" cols="60"></textarea></div>
+    <div>
+      <input id="enq-branch" placeholder="branch-slug" size="24">
+      <select id="enq-project" aria-label="Project">
+        <option value="example-project">example-project</option>
+        <option value="project-a">project-a</option>
+      </select>
+      <select id="enq-env" aria-label="Host">
+        <option value="host-a">host-a</option>
+        <option value="host-b">host-b</option>
+        <option value="host-c">host-c</option>
+      </select>
+      <select id="enq-model" aria-label="Model"></select>
+      <input id="enq-scopes" placeholder="scopes, comma separated" size="24">
+      <button id="enq-submit">Enqueue</button>
+    </div>
+    <div id="enq-error" class="fail"></div>
+  </div>
+</details>
+
 <div class="section" id="section-queued">
   <h2 class="section-heading" data-section="queued"><span class="chevron" id="chevron-queued">▼</span>Queued <span id="queued-count"></span></h2>
   <div id="queued"></div>
@@ -140,7 +164,7 @@ function entryHtml(s, actions) {
     `<span class="badge">${esc(s.model_label || s.model || "GLM-5.3-Flash")}</span>`,
     s.start_requested ? '<span class="badge">start requested</span>' : "",
   ].join("");
-  const meta = [esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
+  const meta = [esc(s.project || "example-project"), esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
   const fin = (s.display_section === "finished" && s.finished_at)
     ? `<div class="meta">completed ${esc(s.finished_at)}</div>` : "";
   const fail = s.display_section === "failed" ? [
@@ -271,6 +295,24 @@ document.getElementById("save-target").onclick = async () => {
   await api("api/config", {target: v}); load();
 };
 document.getElementById("refresh").onclick = () => load(true);
+const enqModel = document.getElementById("enq-model");
+enqModel.innerHTML = MODELS.map(([m, label]) => `<option value="${esc(m)}">${esc(label)}</option>`).join("");
+document.getElementById("enq-submit").onclick = async () => {
+  const err = document.getElementById("enq-error");
+  err.textContent = "";
+  try {
+    await api("api/enqueue", {
+      title: document.getElementById("enq-title").value,
+      brief: document.getElementById("enq-brief").value,
+      branch_slug: document.getElementById("enq-branch").value,
+      project: document.getElementById("enq-project").value,
+      env: document.getElementById("enq-env").value,
+      model: enqModel.value,
+      scopes: document.getElementById("enq-scopes").value,
+    });
+    load();
+  } catch (e) { err.textContent = e.message; }
+};
 load();
 setInterval(load, 20000);
 </script>

@@ -943,3 +943,50 @@ def test_ordinary_queued_is_not_parked(client):
     assert "paused" not in queued["b"]
     assert queued["b"]["parked"] is False
     assert queued["b"]["display_label"] != "Parked"
+
+
+# ------------------------------------------------------------ projects
+
+def test_clean_shows_project_with_example-project_default():
+    assert queuelib.clean(sess("x"))["project"] == "example-project"
+    doc = sess("y", project="project-a",
+               project_id="mcp:00000000-0000-0000-0000-000000000000",
+               project_path="/home/example/code/project-a")
+    assert queuelib.clean(doc)["project"] == "project-a"
+    by_path = sess("z", project_path="/home/example/code/project-a")
+    assert queuelib.clean(by_path)["project"] == "project-a"
+
+
+def test_enqueue_project-a_record_via_api(client):
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "probe", "brief": "list files and stop",
+        "branch_slug": "probe-1", "project": "project-a",
+        "env": "host-a", "scopes": "src"})
+    assert r.status_code == 201
+    body = r.get_json()
+    assert body["project"] == "project-a"
+    assert body["state"] == "queued"
+    doc = client.fake.docs[body["id"]]
+    assert doc["project_id"] == "mcp:00000000-0000-0000-0000-000000000000"
+    assert doc["project_path"] == "/home/example/code/project-a"
+    assert doc["scopes"] == ["src"]
+    state = client.get("/api/state", headers=KEY).get_json()
+    queued = {s["id"]: s for s in state["queued"]}
+    assert queued[body["id"]]["project"] == "project-a"
+
+
+def test_enqueue_duplicate_guard_is_per_project(client):
+    payload = {"title": "t", "brief": "b", "branch_slug": "dup-1"}
+    assert client.post("/api/enqueue", headers=KEY,
+                       json=payload).status_code == 201
+    # Same slug in example-project again: refused.
+    assert client.post("/api/enqueue", headers=KEY,
+                       json=payload).status_code == 400
+    # Same slug in project-a: a different repo, allowed.
+    other = dict(payload, project="project-a")
+    assert client.post("/api/enqueue", headers=KEY,
+                       json=other).status_code == 201
+    # Unknown project: refused.
+    bad = dict(payload, branch_slug="other-1", project="nope")
+    assert client.post("/api/enqueue", headers=KEY,
+                       json=bad).status_code == 400
