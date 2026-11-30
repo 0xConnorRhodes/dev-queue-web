@@ -257,6 +257,17 @@ def resume_pending(doc, now_ts=None):
     reset = _parse_iso(doc.get("quota_reset_at"))
     if reset is not None:
         return now_ts <= reset + RESUME_GRACE_SECS
+    if doc.get("external"):
+        # External (discovered) records have no daemon-managed
+        # resume waiting on a reset the queue never stored: the
+        # daemon did not launch them and will not relaunch them.
+        # A failed external record is waiting only when it is
+        # actually quota-paused; the freshness window below must
+        # not promote it to "waiting for token reset" merely
+        # because its failure is recent (2026-11-30: three dead
+        # project-a GLM attempts, threads settled and archived,
+        # rendered under Running for hours on freshness alone).
+        return doc.get("state") == "quota_paused"
     if doc.get("state") == "quota_paused" or doc.get("quota_blocked"):
         # The daemon is actively managing this wait and stores the
         # reset when it processes the record.
@@ -359,10 +370,14 @@ def display_status(doc, now_ts=None, thread_taken=False):
         return ("running", "working")
     if ts in THREAD_DONE:
         return ("finished", "")
-    # No mirrored thread status yet: fall back to the record state.
+    # No mirrored thread status: fall back to the record state.
+    # A failed record here is failed, never "waiting for token
+    # reset": with no mirrored failed thread there is no live
+    # resume to wait for. The waiting verdict belongs to the
+    # mirrored-failure branch above and to records actually
+    # quota-paused (state quota_paused, or a stored
+    # quota_reset_at on a mirrored failure).
     if state == "failed":
-        if resume_pending(doc, now_ts):
-            return ("running", "waiting for token reset")
         return ("failed", "failed")
     if state == "running":
         return ("running", "working")

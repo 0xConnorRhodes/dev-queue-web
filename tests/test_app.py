@@ -270,6 +270,46 @@ def test_display_status_token_reset_gated_on_quota_gated_models():
     assert not queuelib.is_quota_gated_model(queuelib.MUSE_MODEL)
 
 
+def test_failed_external_record_shows_failed_not_waiting(client):
+    # Regression, 2026-11-30: three dead project-a GLM M3
+    # attempts were discovered as external records (state failed,
+    # thread mirrored failed, no quota_reset_at, not
+    # quota-paused, threads settled and archived). Their finish
+    # was recent, so the freshness window in resume_pending
+    # rendered them under Running with a "waiting for token
+    # reset" chip. An external record has no daemon-managed
+    # resume: failed is failed, in the failed section, with no
+    # waiting chip, however fresh the failure.
+    fresh = "2026-11-19T11:00:00Z"  # within FAILED_UNKNOWN_HOLD_SECS of NOW
+    doc = {"state": "failed", "thread_id": "t", "external": True,
+           "thread_status": "failed", "project": "project-a",
+           "model": "zai/glm-5.4", "quota_reset_at": None,
+           "quota_blocked": None,
+           "finished_at": fresh, "updated_at": fresh}
+    assert queuelib.resume_pending(doc, NOW) is False
+    assert queuelib.display_status(doc, NOW) == ("failed", "failed")
+    # Same through the API the managers render: failed section,
+    # failed label, and no token-reset chip in the payload. The
+    # API shapes with the real clock, so stamp it fresh for real.
+    from datetime import datetime, timezone
+    real_fresh = datetime.now(timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+    client.fake.docs["ext1"] = sess(
+        "ext1", state="failed", position=0, thread_id="t-ext",
+        external=True, thread_status="failed",
+        project="project-a", model="zai/glm-5.4",
+        finished_at=real_fresh, updated_at=real_fresh)
+    body = client.get("/api/state", headers=KEY).get_json()
+    failed = {s["id"]: s for s in body["failed"]}
+    assert failed["ext1"]["display_label"] == "failed"
+    assert failed["ext1"]["project"] == "project-a"
+    assert all(s["id"] != "ext1" for s in body["running"])
+    # An external record that IS quota-paused still waits.
+    assert queuelib.display_status(
+        {**doc, "state": "quota_paused"}, NOW) == (
+            "running", "waiting for token reset")
+
+
 def test_park_resume_cancel(client):
     r = client.post("/api/sessions/a/pause", headers=KEY, json={})
     assert r.status_code == 404  # pause route removed; park is the only hold
