@@ -310,6 +310,22 @@ def test_failed_external_record_shows_failed_not_waiting(client):
             "running", "waiting for token reset")
 
 
+def test_index_failed_section_folded_by_default(client):
+    # The Failed section loads folded, matching the Android app
+    # (2026-11-30): its body starts hidden and its chevron points
+    # right, while Finished keeps loading expanded. The heading
+    # and count span sit outside the folded body, so they stay
+    # visible, and the heading click handler is unchanged.
+    html = client.get("/").get_data(as_text=True)
+    assert "failed: false" in html
+    assert "finished: true" in html
+    assert 'id="chevron-failed">▶' in html
+    assert 'id="failed" hidden' in html
+    assert 'id="chevron-finished">▼' in html
+    assert 'id="finished" hidden' not in html
+    assert 'id="failed-count"' in html
+
+
 def test_park_resume_cancel(client):
     r = client.post("/api/sessions/a/pause", headers=KEY, json={})
     assert r.status_code == 404  # pause route removed; park is the only hold
@@ -528,14 +544,14 @@ def test_reviewed_sorted_newest_first(client):
 
 def test_index_renders_collapsed_gray_reviewed_section(client):
     # All five sections fold from their heading, like the Android
-    # app. Cold start: Queued/Running/Failed/Finished expanded,
-    # Reviewed collapsed. Fold state is in-page only, held in
+    # app. Cold start: Queued/Running/Finished expanded, Failed
+    # and Reviewed collapsed. Fold state is in-page only, held in
     # sectionOpen and reapplied by render(), so the 20s refresh
     # does not reset it. Reviewed is grayed out via opacity.
     page = client.get("/").get_data(as_text=True)
     assert 'id="reviewed"' in page
     assert "Mark reviewed" in page and "Unreview" in page
-    assert "sectionOpen = {queued: true, running: true, failed: true, finished: true, reviewed: false}" in page
+    assert "sectionOpen = {queued: true, running: true, failed: false, finished: true, reviewed: false}" in page
     for name in ("queued", "running", "failed", "finished", "reviewed"):
         assert f'data-section="{name}"' in page
         assert f'id="{name}-count"' in page

@@ -91,8 +91,8 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
 </div>
 
 <div class="section" id="section-failed" hidden>
-  <h2 class="section-heading" data-section="failed"><span class="chevron" id="chevron-failed">▼</span>Failed <span id="failed-count"></span></h2>
-  <div id="failed"></div>
+  <h2 class="section-heading" data-section="failed"><span class="chevron" id="chevron-failed">▶</span>Failed <span id="failed-count"></span></h2>
+  <div id="failed" hidden></div>
 </div>
 
 <div class="section" id="section-finished">
@@ -112,10 +112,10 @@ const HEADERS = {"x-api-key": API_KEY, "Content-Type": "application/json"};
 const MODELS = [["muse/muse-coding", "Muse Coding"], ["zai/glm-5.3-flash", "GLM-5.3-Flash"], ["zai/glm-5.3", "GLM-5.3"], ["zai/glm-5.4", "GLM-5.4"]];
 
 // Fold state, in-page only (not persisted). Cold start matches the
-// Android app: Queued, Running, Failed and Finished expanded,
+// Android app: Queued, Running and Finished expanded, Failed and
 // Reviewed collapsed. render() reapplies it, so the 20s refresh
 // does not reset folds.
-const sectionOpen = {queued: true, running: true, failed: true, finished: true, reviewed: false};
+const sectionOpen = {queued: true, running: true, failed: false, finished: true, reviewed: false};
 const sectionBodies = {queued: "queued", running: "running", failed: "failed", finished: "finished", reviewed: "reviewed-list"};
 function applySection(name, count) {
   const open = sectionOpen[name];
