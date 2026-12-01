@@ -1147,3 +1147,39 @@ def test_set_model_rejects_provider_field(client):
                     json={"model": "claude-opus-5-5", "provider": "pi"})
     assert r.status_code == 400
     assert "provider" in r.get_json()["error"]
+
+
+def test_close_failed_record_with_settle_semantics(client):
+    client.fake.docs["x"] = sess(
+        "x", state="failed", position=0, thread_id="t-x",
+        thread_status="failed", fail_reason="boom",
+        finished_at="2026-11-24T09:00:00Z")
+    assert client.get("/api/state", headers=KEY).get_json()["failed"]
+    r = client.post("/api/sessions/x/close", headers=KEY, json={})
+    assert r.status_code == 200
+    doc = client.fake.docs["x"]
+    assert doc["state"] == "closed"
+    assert doc["closed_at"]
+    assert doc["thread_settled"] is True
+    assert doc["failed_closeout_done"] is False
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert body["failed"] == []
+    assert all(s["id"] != "x" for s in body["finished"])
+    # Closing again is a conflict, not a second close.
+    r = client.post("/api/sessions/x/close", headers=KEY, json={})
+    assert r.status_code == 409
+
+
+def test_close_failed_record_whose_thread_is_gone(client):
+    client.fake.docs["y"] = sess(
+        "y", state="failed", position=0, fail_reason="boom",
+        finished_at="2026-11-24T09:00:00Z")
+    r = client.post("/api/sessions/y/close", headers=KEY, json={})
+    assert r.status_code == 200
+    assert client.fake.docs["y"]["state"] == "closed"
+
+
+def test_close_rejects_non_failed(client):
+    r = client.post("/api/sessions/a/close", headers=KEY, json={})
+    assert r.status_code == 409
+    assert client.fake.docs["a"]["state"] == "queued"

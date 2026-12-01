@@ -393,6 +393,20 @@ def review(session_id):
     return _action(session_id, guard, mark, "review")
 
 
+@app.route("/api/sessions/<path:session_id>/close", methods=["POST"])
+@require_api_key
+def close(session_id):
+    # Close a Failed record with settle semantics. The daemon
+    # does the actual T3 settle + archive on its next poll (see
+    # queuelib.apply_close); this route only writes the record,
+    # so a thread that is already gone still closes.
+    def guard(d):
+        taken = _open_threads(_sessions(_db()))
+        return queuelib.can_close(
+            d, thread_taken=d.get("thread_id") in taken)
+    return _action(session_id, guard, queuelib.apply_close, "close")
+
+
 @app.route("/api/sessions/<path:session_id>/unreview", methods=["POST"])
 @require_api_key
 def unreview(session_id):

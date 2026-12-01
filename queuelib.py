@@ -513,6 +513,32 @@ def can_unreview(doc):
     return bool(doc.get("reviewed_at"))
 
 
+def can_close(doc, thread_taken=False):
+    """Close is for records shown in the Failed section only.
+    A thread already gone still closes: nothing here reads T3."""
+    return display_status(doc, thread_taken=thread_taken)[0] == "failed"
+
+
+def apply_close(doc):
+    """The per-record close the Dev Queue Manager clear uses.
+
+    Same lifecycle as the daemon CLI close verb (state closed plus
+    closed_at; branches and worktrees are untouched), plus the
+    settle semantics the manager asks for: thread_settled hides
+    the record from every section at once, and
+    failed_closeout_done=False tells the daemon to settle and
+    archive the thread itself on its next poll (it retries until
+    that lands; a thread already settled, archived, or gone
+    counts as done)."""
+    from datetime import datetime, timezone
+    doc["state"] = "closed"
+    if not doc.get("closed_at"):
+        doc["closed_at"] = datetime.now(timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+    doc["thread_settled"] = True
+    doc["failed_closeout_done"] = False
+
+
 def apply_reorder(sessions, ordered_ids):
     """Rewrite positions for the queued entries named in ordered_ids.
 
