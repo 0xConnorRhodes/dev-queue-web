@@ -10,20 +10,32 @@ rules on their side.
 QUEUED = "queued"
 ACTIVE_STATES = ("launching", "running", "quota_paused")
 
-GLM_MODEL = "zai/glm-5.3-flash"
-GLM_MODELS = {"zai/glm-5.3-flash", "zai/glm-5.3", "zai/glm-5.4"}
-MUSE_MODEL = "muse/muse-coding"
-# Ordered dropdown options: (model, label, provider). All four run
-# under provider pi; GLM models are quota-gated, Muse is exempt
-# (daemon decides by model id).
-MODEL_OPTIONS = [
-    (MUSE_MODEL, "Muse Coding", "pi"),
-    (GLM_MODEL, "GLM-5.3-Flash", "pi"),
-    ("zai/glm-5.3", "GLM-5.3", "pi"),
-    ("zai/glm-5.4", "GLM-5.4", "pi"),
-]
-MODELS = {m: label for m, label, _ in MODEL_OPTIONS}
-MODEL_PROVIDERS = {m: prov for m, _, prov in MODEL_OPTIONS}
+# The model registry lives in exactly one place:
+# the queue daemon/model_registry.py (the daemon imports it from its
+# own directory). This app loads it by path and re-exports its
+# names, so `queuelib.MODEL_OPTIONS`, `queuelib.provider_for` and
+# friends keep working for existing callers.
+import importlib.util as _ilu
+import os as _os
+_registry_path = _os.path.join(
+    _os.path.dirname(_os.path.abspath(__file__)), "..", "..", "..",
+    "dev_queue", "model_registry.py")
+_spec = _ilu.spec_from_file_location("dev_queue_model_registry",
+                                     _registry_path)
+_registry = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(_registry)
+GLM_MODEL = _registry.GLM_MODEL
+GLM_MODELS = _registry.GLM_MODELS
+MUSE_MODEL = _registry.MUSE_MODEL
+MODEL_OPTIONS = _registry.MODEL_OPTIONS
+MODELS = _registry.MODELS
+MODEL_PROVIDERS = _registry.MODEL_PROVIDERS
+CLAUDE_MODELS = _registry.CLAUDE_MODELS
+DEFAULT_PROVIDER_ENABLEMENT = _registry.DEFAULT_PROVIDER_ENABLEMENT
+provider_enabled = _registry.provider_enabled
+disabled_reason = _registry.disabled_reason
+validate_model = _registry.validate_model
+models_payload = _registry.models_payload
 
 
 def is_quota_gated_model(model):
@@ -39,8 +51,7 @@ def is_quota_gated(doc):
     return is_quota_gated_model((doc or {}).get("model"))
 
 
-def provider_for(model):
-    return MODEL_PROVIDERS.get(model, "pi")
+provider_for = _registry.provider_for
 
 
 # Named-project registry, mirroring the daemon's PROJECTS
@@ -79,7 +90,7 @@ def project_name_for(doc):
 def build_enqueue_record(sessions, *, title, brief, branch_slug,
                          env="host-a", project=None, scopes=None,
                          owning_chat_id=None, model=None,
-                         urgent=False):
+                         urgent=False, parked=False, enablement=None):
     """A new queued session record for the enqueue form, or raise
     ValueError. Same rules as the daemon CLI's builder: the
     duplicate branch-slug guard is per project, and the record
@@ -90,6 +101,11 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
     if entry is None:
         raise ValueError(f"unknown project: {project!r} (known: "
                          + ", ".join(sorted(PROJECTS)) + ")")
+    model = model or MUSE_MODEL
+    # Model is the only input: an unknown model, or one whose
+    # derived provider is disabled for (env, project), is refused
+    # here, before anything is written.
+    validate_model(model, env, entry["name"], enablement)
     for s in sessions:
         if s.get("state") in ("closed", "cancelled"):
             continue
@@ -121,10 +137,10 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
         "scopes": list(scopes or []),
         "owning_chat_id": owning_chat_id,
         "provider": provider_for(model),
-        "model": model or MUSE_MODEL,
+        "model": model,
         "state": QUEUED,
         "paused": False,
-        "parked": False,
+        "parked": bool(parked),
         "position": position,
         "external": False,
         "thread_id": None,

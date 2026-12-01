@@ -245,6 +245,12 @@ def state():
     })
 
 
+@app.route("/api/models", methods=["GET"])
+@require_api_key
+def models():
+    return jsonify({"models": queuelib.models_payload()})
+
+
 @app.route("/api/projects", methods=["GET"])
 @require_api_key
 def projects():
@@ -252,12 +258,16 @@ def projects():
 
 
 @app.route("/api/enqueue", methods=["POST"])
+@app.route("/api/create", methods=["POST"])
 @require_api_key
 def enqueue():
     body = request.get_json(force=True, silent=True) or {}
+    if "provider" in body:
+        return jsonify({"error": "provider is not accepted: it is "
+                                 "derived from the model; send model only"}), 400
     title = (body.get("title") or "").strip()
-    brief = body.get("brief") or ""
-    branch_slug = (body.get("branch_slug") or "").strip()
+    brief = body.get("brief") or body.get("brief_text") or ""
+    branch_slug = (body.get("branch_slug") or body.get("slug") or "").strip()
     if not title or not brief or not branch_slug:
         return jsonify({"error": "title, brief and branch_slug "
                                  "are required"}), 400
@@ -270,15 +280,20 @@ def enqueue():
     if isinstance(scopes, str):
         scopes = [s.strip() for s in scopes.split(",") if s.strip()]
     db = _db()
+    cfg = db.get("config") or {}
     try:
         record = queuelib.build_enqueue_record(
             _sessions(db), title=title, brief=brief,
             branch_slug=branch_slug,
             env=body.get("env") or "host-a",
-            project=body.get("project") or "example-project",
+            project=body.get("project") or body.get("project_key") or "example-project",
             scopes=scopes,
-            owning_chat_id=body.get("owning_chat_id"),
-            model=model, urgent=bool(body.get("urgent")))
+            owning_chat_id=(body.get("owning_chat_id")
+                            or body.get("owning_chat")
+                            or body.get("chat_id")),
+            model=model, urgent=bool(body.get("urgent")),
+            parked=bool(body.get("parked")),
+            enablement=cfg.get("provider_enablement"))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     db.update(record)
@@ -345,6 +360,9 @@ def cancel(session_id):
 @require_api_key
 def set_model(session_id):
     body = request.get_json(force=True, silent=True) or {}
+    if "provider" in body:
+        return jsonify({"error": "provider is not accepted: it is "
+                                 "derived from the model; send model only"}), 400
     model = body.get("model")
     if model not in queuelib.MODELS:
         return jsonify({"error": "model must be one of: "

@@ -109,7 +109,7 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
 const API_KEY = {{ api_key | tojson }};
 const HEADERS = {"x-api-key": API_KEY, "Content-Type": "application/json"};
 // Dropdown options, in order; all run under provider pi (server sets it).
-const MODELS = [["muse/muse-coding", "Muse Coding"], ["zai/glm-5.3-flash", "GLM-5.3-Flash"], ["zai/glm-5.3", "GLM-5.3"], ["zai/glm-5.4", "GLM-5.4"]];
+let MODELS = []; // fetched from api/models, the single registry
 
 // Fold state, in-page only (not persisted). Cold start matches the
 // Android app: Queued, Running and Finished expanded, Failed and
@@ -251,7 +251,7 @@ function render(state) {
 
   document.querySelectorAll("select[data-model-select]").forEach(sel => {
     sel.onchange = async () => {
-      try { await api(`api/sessions/${encodeURIComponent(sel.dataset.id)}/model`, {model: sel.value, provider: "pi"}); } catch (e) { alert(e.message); }
+      try { await api(`api/sessions/${encodeURIComponent(sel.dataset.id)}/model`, {model: sel.value}); } catch (e) { alert(e.message); }
       load();
     };
   });
@@ -296,7 +296,11 @@ document.getElementById("save-target").onclick = async () => {
 };
 document.getElementById("refresh").onclick = () => load(true);
 const enqModel = document.getElementById("enq-model");
-enqModel.innerHTML = MODELS.map(([m, label]) => `<option value="${esc(m)}">${esc(label)}</option>`).join("");
+async function loadModels() {
+  const data = await api("api/models");
+  MODELS = data.models.map(m => [m.model, m.label]);
+  enqModel.innerHTML = MODELS.map(([m, label]) => `<option value="${esc(m)}">${esc(label)}</option>`).join("");
+}
 document.getElementById("enq-submit").onclick = async () => {
   const err = document.getElementById("enq-error");
   err.textContent = "";
@@ -313,7 +317,7 @@ document.getElementById("enq-submit").onclick = async () => {
     load();
   } catch (e) { err.textContent = e.message; }
 };
-load();
+loadModels().then(() => load()).catch(e => { document.body.insertAdjacentHTML("beforeend", `<p class="fail">${esc(e.message)}</p>`); });
 setInterval(load, 20000);
 </script>
 </body>

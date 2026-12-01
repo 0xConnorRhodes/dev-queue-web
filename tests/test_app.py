@@ -1046,3 +1046,76 @@ def test_enqueue_duplicate_guard_is_per_project(client):
     bad = dict(payload, branch_slug="other-1", project="nope")
     assert client.post("/api/enqueue", headers=KEY,
                        json=bad).status_code == 400
+
+
+# --------------------------------- single model registry (2026-11-30)
+
+def test_provider_for_every_registry_entry():
+    for model, _label, provider in queuelib.MODEL_OPTIONS:
+        assert queuelib.provider_for(model) == provider
+    assert queuelib.provider_for("claude-opus-5-5") == "claudeAgent"
+    assert queuelib.provider_for("claude-haiku-5-5") == "claudeAgent"
+
+
+def test_models_endpoint_returns_registry(client):
+    r = client.get("/api/models", headers=KEY)
+    assert r.status_code == 200
+    models = r.get_json()["models"]
+    assert [m["model"] for m in models] == [m for m, _, _ in queuelib.MODEL_OPTIONS]
+    assert {m["model"]: m["provider"] for m in models}["claude-fable-5-2"] == "claudeAgent"
+    assert all(set(m) == {"model", "label", "provider"} for m in models)
+
+
+def test_enqueue_rejects_provider_field(client):
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "prov-1",
+        "provider": "pi"})
+    assert r.status_code == 400
+    assert "provider" in r.get_json()["error"]
+
+
+def test_enqueue_rejects_unknown_model(client):
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "unk-1",
+        "model": "openai/gpt-5"})
+    assert r.status_code == 400
+    assert "claude-opus-5-5" in r.get_json()["error"]
+
+
+def test_enqueue_rejects_disabled_provider_with_reason(client):
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "dis-1",
+        "env": "host-b", "project": "example-project",
+        "model": "claude-opus-5-5"})
+    assert r.status_code == 400
+    err = r.get_json()["error"]
+    assert "claudeAgent" in err and "host-b" in err and "example-project" in err
+
+
+def test_enqueue_claude_on_host-a_and_cli_alias_fields(client):
+    r = client.post("/api/create", headers=KEY, json={
+        "title": "t", "brief_text": "b", "slug": "alias-1",
+        "env": "host-a", "project_key": "example-project",
+        "scopes": ["apps"], "owning_chat_id": "chat-9",
+        "model": "claude-sonnet-5-5", "parked": True})
+    assert r.status_code == 201
+    doc = client.fake.docs[r.get_json()["id"]]
+    assert doc["provider"] == "claudeAgent"
+    assert doc["branch_slug"] == "alias-1"
+    assert doc["owning_chat_id"] == "chat-9"
+    assert doc["parked"] is True
+
+
+def test_set_model_claude_stores_claude_agent(client):
+    r = client.post("/api/sessions/a/model", headers=KEY,
+                    json={"model": "claude-opus-5-5"})
+    assert r.status_code == 200
+    assert r.get_json()["provider"] == "claudeAgent"
+    assert client.fake.docs["a"]["provider"] == "claudeAgent"
+
+
+def test_set_model_rejects_provider_field(client):
+    r = client.post("/api/sessions/a/model", headers=KEY,
+                    json={"model": "claude-opus-5-5", "provider": "pi"})
+    assert r.status_code == 400
+    assert "provider" in r.get_json()["error"]
