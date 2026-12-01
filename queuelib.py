@@ -35,6 +35,7 @@ DEFAULT_PROVIDER_ENABLEMENT = _registry.DEFAULT_PROVIDER_ENABLEMENT
 provider_enabled = _registry.provider_enabled
 disabled_reason = _registry.disabled_reason
 validate_model = _registry.validate_model
+resolve_model = _registry.resolve_model
 models_payload = _registry.models_payload
 
 
@@ -101,7 +102,7 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
     if entry is None:
         raise ValueError(f"unknown project: {project!r} (known: "
                          + ", ".join(sorted(PROJECTS)) + ")")
-    model = model or MUSE_MODEL
+    model = resolve_model(model) if model else MUSE_MODEL
     # Model is the only input: an unknown model, or one whose
     # derived provider is disabled for (env, project), is refused
     # here, before anything is written.
