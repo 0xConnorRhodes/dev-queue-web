@@ -271,11 +271,10 @@ def enqueue():
     if not title or not brief or not branch_slug:
         return jsonify({"error": "title, brief and branch_slug "
                                  "are required"}), 400
-    model = body.get("model") or queuelib.MUSE_MODEL
-    if model not in queuelib.MODELS:
-        return jsonify({"error": "model must be one of: "
-                                 + ", ".join(sorted(queuelib.MODELS))
-                                 + f"; got {model!r}"}), 400
+    # The builder resolves the model word (and applies the
+    # default when none was sent); an unknown word comes back
+    # as the builder's ValueError, handled below.
+    model = body.get("model")
     scopes = body.get("scopes") or []
     if isinstance(scopes, str):
         scopes = [s.strip() for s in scopes.split(",") if s.strip()]
@@ -363,11 +362,10 @@ def set_model(session_id):
     if "provider" in body:
         return jsonify({"error": "provider is not accepted: it is "
                                  "derived from the model; send model only"}), 400
-    model = body.get("model")
-    if model not in queuelib.MODELS:
-        return jsonify({"error": "model must be one of: "
-                                 + ", ".join(sorted(queuelib.MODELS))
-                                 + f"; got {model!r}"}), 400
+    try:
+        model = queuelib.resolve_model(body.get("model"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     return _action(session_id, queuelib.can_set_model,
                    lambda d: d.update(model=model,
                                       provider=queuelib.provider_for(model)),

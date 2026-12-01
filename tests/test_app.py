@@ -1063,7 +1063,7 @@ def test_models_endpoint_returns_registry(client):
     models = r.get_json()["models"]
     assert [m["model"] for m in models] == [m for m, _, _ in queuelib.MODEL_OPTIONS]
     assert {m["model"]: m["provider"] for m in models}["claude-fable-5-2"] == "claudeAgent"
-    assert all(set(m) == {"model", "label", "provider"} for m in models)
+    assert all(set(m) == {"model", "label", "provider", "aliases"} for m in models)
 
 
 def test_enqueue_rejects_provider_field(client):
@@ -1079,7 +1079,35 @@ def test_enqueue_rejects_unknown_model(client):
         "title": "t", "brief": "b", "branch_slug": "unk-1",
         "model": "openai/gpt-5"})
     assert r.status_code == 400
-    assert "claude-opus-5-5" in r.get_json()["error"]
+    # Resolution refuses, naming the accepted words.
+    assert "opus" in r.get_json()["error"]
+
+
+def test_enqueue_resolves_model_word(client):
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "word-1",
+        "model": "opus"})
+    assert r.status_code == 201
+    doc = client.fake.docs[r.get_json()["id"]]
+    assert doc["model"] == "claude-opus-5-5"
+    assert doc["provider"] == "claudeAgent"
+
+
+def test_enqueue_defaults_when_model_omitted(client):
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "word-2"})
+    assert r.status_code == 201
+    doc = client.fake.docs[r.get_json()["id"]]
+    assert doc["model"] == "muse/muse-coding"
+    assert doc["provider"] == "pi"
+
+
+def test_set_model_resolves_word(client):
+    r = client.post("/api/sessions/a/model", headers=KEY,
+                    json={"model": "opus"})
+    assert r.status_code == 200
+    assert client.fake.docs["a"]["model"] == "claude-opus-5-5"
+    assert client.fake.docs["a"]["provider"] == "claudeAgent"
 
 
 def test_enqueue_rejects_disabled_provider_with_reason(client):
