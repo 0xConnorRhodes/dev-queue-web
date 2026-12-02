@@ -223,6 +223,14 @@ def clean(doc, thread_taken=False):
         "model_label": model_label(doc.get("model")),
         "provider": doc.get("provider") or provider_for(doc.get("model")),
         "start_requested": bool(doc.get("start_requested")),
+        "engine": doc.get("engine") or "pi",
+        "brief": doc.get("brief", ""),
+        "worker_status": doc.get("worker_status"),
+        "review_rounds": doc.get("review_rounds", 0),
+        "review_log": doc.get("review_log") or [],
+        "needs_input": doc.get("needs_input"),
+        "run_log": doc.get("run_log") or [],
+        "escalated_at": doc.get("escalated_at"),
     }
 
 
@@ -362,6 +370,24 @@ def display_status(doc, now_ts=None, thread_taken=False):
     if doc.get("thread_settled"):
         return ("hidden", "")
     if state == "cancelled":
+        return ("hidden", "")
+    if doc.get("engine") == "muse-native":
+        # Native sessions have no T3 thread: the record state is
+        # the whole truth. ready_for_review is finished work
+        # waiting on the manager's mark-done, so it shows under
+        # Finished with its own sublabel.
+        if state in ("queued", "launching"):
+            return ("queued", "")
+        if state == "running":
+            return ("running", "working")
+        if state == "ready_for_review":
+            return ("finished", "ready for review")
+        if state == "finished":
+            return ("finished", "")
+        if state == "failed":
+            return ("failed", "failed")
+        if state == "closed":
+            return ("finished", "")
         return ("hidden", "")
     if not doc.get("thread_id"):
         if state in ("queued", "launching"):

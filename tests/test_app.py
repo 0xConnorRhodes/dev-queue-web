@@ -1183,3 +1183,54 @@ def test_close_rejects_non_failed(client):
     r = client.post("/api/sessions/a/close", headers=KEY, json={})
     assert r.status_code == 409
     assert client.fake.docs["a"]["state"] == "queued"
+
+
+# ------------------------------------------------------- native sessions
+
+def native_sess(_id, state="running", **kw):
+    doc = sess(_id, state=state, engine="muse-native",
+               brief="do the thing", thread_id=None,
+               worker_status={"summary": "half done",
+                              "updated_at": "2026-12-02T10:00:00Z"},
+               review_rounds=1,
+               review_log=[{"round": 1, "at": "2026-12-02T11:00:00Z",
+                            "result": "defects", "defects": ["bug"],
+                            "note": None}],
+               needs_input=None,
+               run_log=[{"at": "2026-12-02T10:30:00Z",
+                         "command": "pytest", "rc": 0,
+                         "output_tail": "ok"}],
+               escalated_at=None)
+    doc.update(kw)
+    return doc
+
+
+def test_display_status_native_states():
+    assert queuelib.display_status(native_sess("n", state="queued")) == \
+        ("queued", "")
+    assert queuelib.display_status(native_sess("n", state="running")) == \
+        ("running", "working")
+    assert queuelib.display_status(
+        native_sess("n", state="ready_for_review")) == \
+        ("finished", "ready for review")
+    assert queuelib.display_status(native_sess("n", state="finished")) == \
+        ("finished", "")
+    assert queuelib.display_status(native_sess("n", state="failed")) == \
+        ("failed", "failed")
+
+
+def test_clean_carries_native_fields():
+    cleaned = queuelib.clean(native_sess("n"))
+    assert cleaned["engine"] == "muse-native"
+    assert cleaned["brief"] == "do the thing"
+    assert cleaned["worker_status"]["summary"] == "half done"
+    assert cleaned["review_rounds"] == 1
+    assert cleaned["review_log"][0]["result"] == "defects"
+    assert cleaned["run_log"][0]["command"] == "pytest"
+    assert cleaned["needs_input"] is None
+    assert cleaned["escalated_at"] is None
+
+
+def test_clean_defaults_engine_to_pi():
+    cleaned = queuelib.clean(sess("p"))
+    assert cleaned["engine"] == "pi"
