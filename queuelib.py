@@ -53,6 +53,7 @@ def is_quota_gated(doc):
 
 
 provider_for = _registry.provider_for
+engine_for = _registry.engine_for
 
 
 # Named-project registry, mirroring the daemon's PROJECTS
@@ -144,6 +145,7 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
         "owning_chat_id": owning_chat_id,
         "provider": provider_for(model),
         "model": model,
+        "engine": engine_for(model),
         "state": QUEUED,
         "paused": False,
         "parked": bool(parked),
