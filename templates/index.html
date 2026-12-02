@@ -46,9 +46,13 @@ session failed; it stays here until it is closed or retried. Finished means the
 work is complete. Reviewed means the operator has checked it over. Settled sessions are not shown.</p>
 <div id="token-reset" class="notice" hidden></div>
 <div class="bar">
-  <span>Target active sessions:
+  <span>Pi sessions target:
     <input type="number" id="target" min="0" max="10">
     <button id="save-target">Set</button>
+  </span>
+  <span>Native sessions target:
+    <input type="number" id="native-target" min="0" max="10">
+    <button id="save-native-target">Set</button>
   </span>
   <span>Daemon: <strong id="enabled-label"></strong>
     <button id="toggle-enabled"></button>
@@ -182,6 +186,7 @@ function entryHtml(s, actions) {
 function render(state) {
   renderQuota(state.quota);
   document.getElementById("target").value = state.target;
+  document.getElementById("native-target").value = state.native_target;
   document.getElementById("enabled-label").textContent = state.enabled ? "enabled" : "disabled";
   const tgl = document.getElementById("toggle-enabled");
   tgl.textContent = state.enabled ? "Disable" : "Enable";
@@ -293,6 +298,10 @@ async function load(fresh) {
 document.getElementById("save-target").onclick = async () => {
   const v = parseInt(document.getElementById("target").value, 10);
   await api("api/config", {target: v}); load();
+};
+document.getElementById("save-native-target").onclick = async () => {
+  const v = parseInt(document.getElementById("native-target").value, 10);
+  await api("api/config", {native_target: v}); load();
 };
 document.getElementById("refresh").onclick = () => load(true);
 const enqModel = document.getElementById("enq-model");

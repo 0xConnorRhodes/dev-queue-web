@@ -357,6 +357,37 @@ def test_set_target(client):
     assert r.status_code == 400
 
 
+def test_set_native_target(client):
+    # Unset in the config doc: the state payload reports the
+    # daemon's default (2, DEFAULT_NATIVE_TARGET in dev_queue.py).
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert body["native_target"] == 2
+    r = client.post("/api/config", headers=KEY,
+                    json={"native_target": 4})
+    assert r.status_code == 200 and r.get_json()["native_target"] == 4
+    assert client.fake.docs["config"]["native_target"] == 4
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert body["native_target"] == 4
+    r = client.post("/api/config", headers=KEY,
+                    json={"native_target": 99})
+    assert r.status_code == 400
+    r = client.post("/api/config", headers=KEY,
+                    json={"native_target": -1})
+    assert r.status_code == 400
+
+
+def test_native_target_independent_of_target(client):
+    r = client.post("/api/config", headers=KEY,
+                    json={"native_target": 1})
+    body = r.get_json()
+    assert body["native_target"] == 1 and body["target"] == 3
+    r = client.post("/api/config", headers=KEY, json={"target": 7})
+    body = r.get_json()
+    assert body["target"] == 7 and body["native_target"] == 1
+    assert client.fake.docs["config"]["target"] == 7
+    assert client.fake.docs["config"]["native_target"] == 1
+
+
 def test_state_sequential_rounds_on_one_branch(client):
     # The 2026-11-21 reproduction, at API level: successive rounds
     # of one session share one live thread, so both records point
