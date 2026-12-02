@@ -15,6 +15,7 @@ ACTIVE_STATES = ("launching", "running", "quota_paused")
 # own directory). This app loads it by path and re-exports its
 # names, so `queuelib.MODEL_OPTIONS`, `queuelib.provider_for` and
 # friends keep working for existing callers.
+import copy
 import importlib.util as _ilu
 import os as _os
 _registry_path = _os.path.join(
@@ -56,37 +57,36 @@ provider_for = _registry.provider_for
 engine_for = _registry.engine_for
 
 
-# Named-project registry, mirroring the daemon's PROJECTS
-# (dev_queue.py). Records store the resolved
-# values; records written before the registry have no project
-# fields and use the default project. Keep the two registries in sync.
-PROJECTS = {
-    "example-project": {
-        "name": "example-project",
-        "project_id": "00000000-0000-0000-0000-000000000000",
-        "project_path": "/home/example/code/example-project",
-    },
-    "project-a": {
-        "name": "project-a",
-        "project_id": "mcp:00000000-0000-0000-0000-000000000000",
-        "project_path": "/home/example/code/project-a",
-    },
-    "project-b": {
-        "name": "project-b",
-        "project_id": "mcp:00000000-0000-0000-0000-000000000000",
-        "project_path": "/home/example/code/project-b",
-    },
-}
-PROJECT_NAMES = list(PROJECTS)
+# Named-project registry: data, not code (2026-12-02). The live
+# registry is the "projects" map on the queue config doc in
+# CouchDB, the same doc the daemon reads; callers pass it in.
+# DEFAULT_PROJECTS (defined once in the daemon's model_registry)
+# is only the seed the doc is populated from when it has none.
+DEFAULT_PROJECTS = _registry.DEFAULT_PROJECTS
 
 
-def project_name_for(doc):
+def ensure_projects(cfg):
+    """The config doc's project registry, seeding the doc dict
+    from DEFAULT_PROJECTS when it has none. Returns the registry;
+    the caller persists the doc when it seeds on a write path."""
+    if not (cfg or {}).get("projects"):
+        cfg["projects"] = copy.deepcopy(DEFAULT_PROJECTS)
+    return cfg["projects"]
+
+
+def project_names(projects):
+    """Project names in a registry map, in registry order."""
+    return list((projects or {}).keys())
+
+
+def project_name_for(doc, projects=None):
+    registry = projects or {}
     doc = doc or {}
     name = doc.get("project") or doc.get("project_name")
-    if name in PROJECTS:
+    if name in registry:
         return name
     pid = (doc.get("project_id") or "").removeprefix("mcp:")
-    for entry in PROJECTS.values():
+    for entry in registry.values():
         if pid and entry["project_id"].removeprefix("mcp:") == pid:
             return entry["name"]
         if doc.get("project_path") == entry["project_path"]:
@@ -97,17 +97,20 @@ def project_name_for(doc):
 def build_enqueue_record(sessions, *, title, brief, branch_slug,
                          env="host-a", project=None, scopes=None,
                          owning_chat_id=None, model=None,
-                         urgent=False, parked=False, enablement=None):
+                         urgent=False, parked=False, enablement=None,
+                         projects=None):
     """A new queued session record for the enqueue form, or raise
     ValueError. Same rules as the daemon CLI's builder: the
     duplicate branch-slug guard is per project, and the record
-    stores the project's resolved values."""
+    stores the project's resolved values. The project is resolved
+    against `projects`, the config doc's registry map."""
     import uuid
     from datetime import datetime, timezone
-    entry = PROJECTS.get(project or "example-project")
+    registry = projects or {}
+    entry = registry.get(project or "example-project")
     if entry is None:
         raise ValueError(f"unknown project: {project!r} (known: "
-                         + ", ".join(sorted(PROJECTS)) + ")")
+                         + ", ".join(sorted(registry)) + ")")
     model = resolve_model(model) if model else MUSE_MODEL
     # Model is the only input: an unknown model, or one whose
     # derived provider is disabled for (env, project), is refused
@@ -117,7 +120,7 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
         if s.get("state") in ("closed", "cancelled"):
             continue
         if s.get("branch_slug") == branch_slug and \
-                project_name_for(s) == entry["name"]:
+                project_name_for(s, registry) == entry["name"]:
             raise ValueError(
                 f"an open entry already has branch slug "
                 f"{branch_slug!r} in project {entry['name']}: "
@@ -177,11 +180,12 @@ def model_label(model):
     return MODELS.get(model, model)
 
 
-def clean(doc, thread_taken=False):
+def clean(doc, thread_taken=False, projects=None):
     """Shape a session doc for the UI.
 
     thread_taken: another session record claims the same thread
-    from an open state (see display_status).
+    from an open state (see display_status). projects: the config
+    doc's project registry, for resolving the doc's project name.
     """
     """Shape a session doc for the UI."""
     finishes = doc.get("finishes") or []
@@ -194,7 +198,7 @@ def clean(doc, thread_taken=False):
     return {
         "id": doc.get("_id"),
         "title": doc.get("title", ""),
-        "project": project_name_for(doc),
+        "project": project_name_for(doc, projects),
         "project_id": doc.get("project_id"),
         "project_path": doc.get("project_path"),
         "env": doc.get("env", ""),

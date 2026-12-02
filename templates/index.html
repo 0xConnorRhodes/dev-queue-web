@@ -67,10 +67,7 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
     <div><textarea id="enq-brief" placeholder="Brief" rows="4" cols="60"></textarea></div>
     <div>
       <input id="enq-branch" placeholder="branch-slug" size="24">
-      <select id="enq-project" aria-label="Project">
-        <option value="example-project">example-project</option>
-        <option value="project-a">project-a</option>
-      </select>
+      <select id="enq-project" aria-label="Project"></select>
       <select id="enq-env" aria-label="Host">
         <option value="host-a">host-a</option>
         <option value="host-b">host-b</option>
@@ -310,6 +307,11 @@ async function loadModels() {
   MODELS = data.models.map(m => [m.model, m.label]);
   enqModel.innerHTML = MODELS.map(([m, label]) => `<option value="${esc(m)}">${esc(label)}</option>`).join("");
 }
+const enqProject = document.getElementById("enq-project");
+async function loadProjects() {
+  const data = await api("api/projects");
+  enqProject.innerHTML = data.projects.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+}
 document.getElementById("enq-submit").onclick = async () => {
   const err = document.getElementById("enq-error");
   err.textContent = "";
@@ -326,7 +328,7 @@ document.getElementById("enq-submit").onclick = async () => {
     load();
   } catch (e) { err.textContent = e.message; }
 };
-loadModels().then(() => load()).catch(e => { document.body.insertAdjacentHTML("beforeend", `<p class="fail">${esc(e.message)}</p>`); });
+Promise.all([loadModels(), loadProjects()]).then(() => load()).catch(e => { document.body.insertAdjacentHTML("beforeend", `<p class="fail">${esc(e.message)}</p>`); });
 setInterval(load, 20000);
 </script>
 </body>

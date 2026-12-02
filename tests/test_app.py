@@ -69,7 +69,8 @@ class FakeDB:
 def client(monkeypatch):
     docs = [
         {"_id": "config", "type": "config", "target": 3,
-         "enabled": False, "_rev": "1-x"},
+         "enabled": False, "_rev": "1-x",
+         "projects": copy.deepcopy(queuelib.DEFAULT_PROJECTS)},
         sess("a", position=10),
         sess("b", position=20),
         sess("c", state="running", position=0, thread_id="t-c"),
@@ -1035,13 +1036,14 @@ def test_ordinary_queued_is_not_parked(client):
 # ------------------------------------------------------------ projects
 
 def test_clean_shows_project_with_example-project_default():
-    assert queuelib.clean(sess("x"))["project"] == "example-project"
+    projects = queuelib.DEFAULT_PROJECTS
+    assert queuelib.clean(sess("x"), projects=projects)["project"] == "example-project"
     doc = sess("y", project="project-a",
                project_id="mcp:00000000-0000-0000-0000-000000000000",
                project_path="/home/example/code/project-a")
-    assert queuelib.clean(doc)["project"] == "project-a"
+    assert queuelib.clean(doc, projects=projects)["project"] == "project-a"
     by_path = sess("z", project_path="/home/example/code/project-a")
-    assert queuelib.clean(by_path)["project"] == "project-a"
+    assert queuelib.clean(by_path, projects=projects)["project"] == "project-a"
 
 
 def test_enqueue_project-a_record_via_api(client):
@@ -1077,6 +1079,62 @@ def test_enqueue_duplicate_guard_is_per_project(client):
     bad = dict(payload, branch_slug="other-1", project="nope")
     assert client.post("/api/enqueue", headers=KEY,
                        json=bad).status_code == 400
+
+
+def test_projects_endpoint_reads_config_doc(client):
+    r = client.get("/api/projects", headers=KEY)
+    assert r.status_code == 200
+    assert r.get_json()["projects"] == list(queuelib.DEFAULT_PROJECTS)
+    # Change the doc and the endpoint follows: the registry is
+    # the doc, not a code copy.
+    client.fake.docs["config"]["projects"] = {
+        "only-proj": {"name": "only-proj", "project_id": "mcp:only-1",
+                      "project_path": "/tmp/only"}}
+    r = client.get("/api/projects", headers=KEY)
+    assert r.get_json()["projects"] == ["only-proj"]
+
+
+def test_enqueue_unknown_project_error_lists_known(client):
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "bad-1",
+        "project": "nope"})
+    assert r.status_code == 400
+    error = r.get_json()["error"]
+    assert "unknown project" in error
+    for name in queuelib.DEFAULT_PROJECTS:
+        assert name in error
+
+
+def test_enqueue_resolves_project_from_config_doc(client):
+    # A project that exists only in the config doc (no code copy
+    # knows it) enqueues and stamps the doc's resolved values.
+    client.fake.docs["config"]["projects"]["testproj"] = {
+        "name": "testproj", "project_id": "mcp:test-9",
+        "project_path": "/tmp/testproj"}
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "tp-1",
+        "project": "testproj", "env": "host-a"})
+    assert r.status_code == 201
+    doc = client.fake.docs[r.get_json()["id"]]
+    assert doc["project"] == "testproj"
+    assert doc["project_id"] == "mcp:test-9"
+    assert doc["project_path"] == "/tmp/testproj"
+    # And a seeded project the doc no longer carries is refused.
+    del client.fake.docs["config"]["projects"]["project-b"]
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "fm-1",
+        "project": "project-b"})
+    assert r.status_code == 400
+
+
+def test_enqueue_seeds_projects_when_config_lacks_them(client):
+    del client.fake.docs["config"]["projects"]
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "seed-1",
+        "project": "project-a"})
+    assert r.status_code == 201
+    assert client.fake.docs["config"]["projects"] == \
+        queuelib.DEFAULT_PROJECTS
 
 
 # --------------------------------- single model registry (2026-11-30)

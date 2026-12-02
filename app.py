@@ -196,7 +196,9 @@ def state():
     raw = _sessions(db)
     taken = _open_threads(raw)
     sessions = [queuelib.clean(s, thread_taken=s.get("thread_id")
-                               in taken) for s in raw]
+                               in taken,
+                               projects=cfg.get("projects"))
+                for s in raw]
     queued = sorted((s for s in sessions if s["state"] == "queued"),
                     key=lambda s: s["position"])
     running = [s for s in sessions
@@ -255,7 +257,10 @@ def models():
 @app.route("/api/projects", methods=["GET"])
 @require_api_key
 def projects():
-    return jsonify({"projects": queuelib.PROJECT_NAMES})
+    db = _db()
+    cfg = db.get("config") or {}
+    return jsonify({"projects": queuelib.project_names(
+        cfg.get("projects"))})
 
 
 @app.route("/api/enqueue", methods=["POST"])
@@ -281,6 +286,12 @@ def enqueue():
         scopes = [s.strip() for s in scopes.split(",") if s.strip()]
     db = _db()
     cfg = db.get("config") or {}
+    # The project registry lives on the config doc; seed it there
+    # if this write path reaches a doc that has none yet.
+    seeded = not cfg.get("projects")
+    projects = queuelib.ensure_projects(cfg)
+    if seeded and cfg.get("_id"):
+        db.update(cfg)
     try:
         record = queuelib.build_enqueue_record(
             _sessions(db), title=title, brief=brief,
@@ -293,11 +304,12 @@ def enqueue():
                             or body.get("chat_id")),
             model=model, urgent=bool(body.get("urgent")),
             parked=bool(body.get("parked")),
-            enablement=cfg.get("provider_enablement"))
+            enablement=cfg.get("provider_enablement"),
+            projects=projects)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     db.update(record)
-    return jsonify(queuelib.clean(record)), 201
+    return jsonify(queuelib.clean(record, projects=projects)), 201
 
 
 @app.route("/api/config", methods=["POST"])
@@ -336,7 +348,8 @@ def _action(session_id, guard, apply_fn, verb):
                                  f"{doc.get('state')}"}), 409
     apply_fn(doc)
     db.update(doc)
-    return jsonify(queuelib.clean(doc))
+    cfg = db.get("config") or {}
+    return jsonify(queuelib.clean(doc, projects=cfg.get("projects")))
 
 
 @app.route("/api/sessions/<path:session_id>/park", methods=["POST"])
