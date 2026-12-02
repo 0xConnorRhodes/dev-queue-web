@@ -70,6 +70,11 @@ PROJECTS = {
         "project_id": "mcp:00000000-0000-0000-0000-000000000000",
         "project_path": "/home/example/code/project-a",
     },
+    "project-b": {
+        "name": "project-b",
+        "project_id": "mcp:00000000-0000-0000-0000-000000000000",
+        "project_path": "/home/example/code/project-b",
+    },
 }
 PROJECT_NAMES = list(PROJECTS)
 
