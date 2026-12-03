@@ -1323,3 +1323,14 @@ def test_clean_carries_native_fields():
 def test_clean_defaults_engine_to_pi():
     cleaned = queuelib.clean(sess("p"))
     assert cleaned["engine"] == "pi"
+
+
+def test_clean_passes_review_packet_through():
+    packet = {"built_at": "2026-12-02T00:00:00Z",
+              "head_sha": "aaa111", "files_changed": [],
+              "out_of_scope": [],
+              "run_checks": {"passed": True, "summary": "ok"},
+              "suites": [], "notes": None, "build_error": None}
+    doc = sess("a", state="finished", review_packet=packet)
+    assert queuelib.clean(doc)["review_packet"] == packet
+    assert queuelib.clean(sess("b"))["review_packet"] is None

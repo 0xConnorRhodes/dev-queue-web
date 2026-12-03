@@ -234,6 +234,7 @@ def clean(doc, thread_taken=False, projects=None):
         "worker_status": doc.get("worker_status"),
         "review_rounds": doc.get("review_rounds", 0),
         "review_log": doc.get("review_log") or [],
+        "review_packet": doc.get("review_packet"),
         "needs_input": doc.get("needs_input"),
         "run_log": doc.get("run_log") or [],
         "escalated_at": doc.get("escalated_at"),
