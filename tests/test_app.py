@@ -1,5 +1,8 @@
 import copy
 import os
+import re
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -1502,3 +1505,23 @@ def test_push_register_rejects_non_https_and_missing_fields(client):
                     json={"device_id": "dev-1"})
     assert r.status_code == 400
     assert "push_endpoints" not in client.fake.docs
+# ------------------------------------------------------------ page script
+
+def test_index_inline_script_parses(client, tmp_path):
+    # 2026-12-03: a missing "(" in a forEach call made the page's
+    # whole inline script unparseable, so the browser loaded the
+    # shell and never fetched any data. Pin the rendered script to
+    # node --check so a syntax slip fails here instead of there.
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    html = client.get("/").get_data(as_text=True)
+    blocks = re.findall(r"<script>(.*?)</script>", html, re.S)
+    assert blocks, "index page has no inline script"
+    for i, block in enumerate(blocks):
+        f = tmp_path / f"inline-{i}.js"
+        f.write_text(block)
+        proc = subprocess.run([node, "--check", str(f)],
+                              capture_output=True, text=True)
+        assert proc.returncode == 0, (
+            f"inline script block {i} does not parse:\n{proc.stderr}")

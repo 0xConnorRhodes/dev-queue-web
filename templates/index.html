@@ -327,7 +327,7 @@ function render(state) {
       load();
     };
   });
-  document.querySelectorAll("textarea[data-answer-input]").forEach ta => {
+  document.querySelectorAll("textarea[data-answer-input]").forEach(ta => {
     ta.oninput = () => { answerDrafts[ta.dataset.answerInput] = ta.value; };
   });
   document.querySelectorAll("button[data-answer-send]").forEach(btn => {
