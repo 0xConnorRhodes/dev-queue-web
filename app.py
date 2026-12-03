@@ -339,6 +339,59 @@ def set_config():
                     "enabled": bool(cfg.get("enabled"))})
 
 
+PUSH_ENDPOINTS_DOC = "push_endpoints"
+
+
+def _push_devices(db):
+    doc = db.get(PUSH_ENDPOINTS_DOC) or {}
+    return doc, dict(doc.get("devices") or {})
+
+
+@app.route("/api/push/register", methods=["POST"])
+@require_api_key
+def push_register():
+    """Store a device's UnifiedPush endpoint (upsert by device id).
+
+    The Dev Queue Manager app registers its ntfy endpoint here; the
+    daemon POSTs session-event payloads to every registered
+    endpoint. Only https endpoints are accepted: UnifiedPush
+    endpoints are always https, and the daemon must never be aimed
+    at an internal http service.
+    """
+    body = request.get_json(force=True, silent=True) or {}
+    device_id = (body.get("device_id") or "").strip()
+    endpoint = (body.get("endpoint") or "").strip()
+    if not device_id or not endpoint:
+        return jsonify({"error": "device_id and endpoint are "
+                                 "required"}), 400
+    if not endpoint.startswith("https://"):
+        return jsonify({"error": "endpoint must be an https URL"}), 400
+    db = _db()
+    doc, devices = _push_devices(db)
+    devices[device_id] = endpoint
+    doc.update({"_id": PUSH_ENDPOINTS_DOC, "type": "push_endpoints",
+                "devices": devices})
+    db.update(doc)
+    return jsonify({"devices": len(devices)})
+
+
+@app.route("/api/push/unregister", methods=["POST"])
+@require_api_key
+def push_unregister():
+    body = request.get_json(force=True, silent=True) or {}
+    device_id = (body.get("device_id") or "").strip()
+    if not device_id:
+        return jsonify({"error": "device_id is required"}), 400
+    db = _db()
+    doc, devices = _push_devices(db)
+    if device_id in devices:
+        del devices[device_id]
+        doc.update({"_id": PUSH_ENDPOINTS_DOC, "type": "push_endpoints",
+                    "devices": devices})
+        db.update(doc)
+    return jsonify({"devices": len(devices)})
+
+
 def _action(session_id, guard, apply_fn, verb):
     db = _db()
     doc = _get_session(db, session_id)

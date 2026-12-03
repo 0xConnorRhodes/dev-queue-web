@@ -1466,3 +1466,39 @@ def test_clean_passes_review_packet_through():
     doc = sess("a", state="finished", review_packet=packet)
     assert queuelib.clean(doc)["review_packet"] == packet
     assert queuelib.clean(sess("b"))["review_packet"] is None
+
+
+# ------------------------------------------------------- push endpoints
+
+def test_push_register_requires_key(client):
+    assert client.post("/api/push/register", json={}).status_code == 401
+
+
+def test_push_register_and_unregister(client):
+    r = client.post("/api/push/register", headers=KEY, json={
+        "device_id": "dev-1", "endpoint": "https://ntfy.sh/upXYZ"})
+    assert r.status_code == 200
+    assert r.get_json() == {"devices": 1}
+    doc = client.fake.docs["push_endpoints"]
+    assert doc["type"] == "push_endpoints"
+    assert doc["devices"] == {"dev-1": "https://ntfy.sh/upXYZ"}
+    # Re-registering the same device upserts, never duplicates.
+    r = client.post("/api/push/register", headers=KEY, json={
+        "device_id": "dev-1", "endpoint": "https://ntfy.sh/upABC"})
+    assert r.get_json() == {"devices": 1}
+    assert client.fake.docs["push_endpoints"]["devices"]["dev-1"] == \
+        "https://ntfy.sh/upABC"
+    r = client.post("/api/push/unregister", headers=KEY,
+                    json={"device_id": "dev-1"})
+    assert r.get_json() == {"devices": 0}
+    assert client.fake.docs["push_endpoints"]["devices"] == {}
+
+
+def test_push_register_rejects_non_https_and_missing_fields(client):
+    r = client.post("/api/push/register", headers=KEY, json={
+        "device_id": "dev-1", "endpoint": "http://127.0.0.1:5984/x"})
+    assert r.status_code == 400
+    r = client.post("/api/push/register", headers=KEY,
+                    json={"device_id": "dev-1"})
+    assert r.status_code == 400
+    assert "push_endpoints" not in client.fake.docs
