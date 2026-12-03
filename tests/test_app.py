@@ -1064,6 +1064,27 @@ def test_enqueue_project-a_record_via_api(client):
     assert queued[body["id"]]["project"] == "project-a"
 
 
+def test_enqueue_exclusive_flag_round_trips(client):
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "probe", "brief": "list files and stop",
+        "branch_slug": "probe-excl", "env": "host-a",
+        "scopes": "the queue daemon", "exclusive": True})
+    assert r.status_code == 201
+    body = r.get_json()
+    assert body["exclusive"] is True
+    assert client.fake.docs[body["id"]]["exclusive"] is True
+    state = client.get("/api/state", headers=KEY).get_json()
+    queued = {s["id"]: s for s in state["queued"]}
+    assert queued[body["id"]]["exclusive"] is True
+    # A record enqueued without the flag reads back false.
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "probe", "brief": "list files and stop",
+        "branch_slug": "probe-plain", "env": "host-a",
+        "scopes": "the queue daemon"})
+    assert r.status_code == 201
+    assert r.get_json()["exclusive"] is False
+
+
 def test_enqueue_duplicate_guard_is_per_project(client):
     payload = {"title": "t", "brief": "b", "branch_slug": "dup-1"}
     assert client.post("/api/enqueue", headers=KEY,
@@ -1323,3 +1344,21 @@ def test_clean_carries_native_fields():
 def test_clean_defaults_engine_to_pi():
     cleaned = queuelib.clean(sess("p"))
     assert cleaned["engine"] == "pi"
+
+
+def test_clean_passes_exclusive_through():
+    assert queuelib.clean(sess("s1", exclusive=True))["exclusive"] is True
+    assert queuelib.clean(sess("s2"))["exclusive"] is False
+
+
+def test_queuelib_build_enqueue_record_exclusive_flag():
+    projects = {"example-project": {"name": "example-project", "project_id": "p",
+                          "project_path": "/tmp/example-project"}}
+    record = queuelib.build_enqueue_record(
+        [], title="t", brief="b", branch_slug="slug-1",
+        projects=projects)
+    assert record["exclusive"] is False
+    record = queuelib.build_enqueue_record(
+        [], title="t", brief="b", branch_slug="slug-2",
+        projects=projects, exclusive=True)
+    assert record["exclusive"] is True

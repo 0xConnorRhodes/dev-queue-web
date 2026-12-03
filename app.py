@@ -304,6 +304,7 @@ def enqueue():
                             or body.get("chat_id")),
             model=model, urgent=bool(body.get("urgent")),
             parked=bool(body.get("parked")),
+            exclusive=bool(body.get("exclusive")),
             enablement=cfg.get("provider_enablement"),
             projects=projects)
     except ValueError as e:

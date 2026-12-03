@@ -75,6 +75,7 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
       </select>
       <select id="enq-model" aria-label="Model"></select>
       <input id="enq-scopes" placeholder="scopes, comma separated" size="24">
+      <label><input type="checkbox" id="enq-exclusive"> Exclusive (runs alone in its project)</label>
       <button id="enq-submit">Enqueue</button>
     </div>
     <div id="enq-error" class="fail"></div>
@@ -159,6 +160,7 @@ function entryHtml(s, actions) {
   const badges = [
     s.external ? '<span class="badge">external</span>' : "",
     s.parked ? '<span class="badge">Parked</span>' : "",
+    s.exclusive ? '<span class="badge">Exclusive</span>' : "",
     s.display_label ? `<span class="badge">${esc(s.display_label)}</span>` : "",
     // The model powering the session, on every card in every
     // section (queued, running, finished, reviewed).
@@ -324,6 +326,7 @@ document.getElementById("enq-submit").onclick = async () => {
       env: document.getElementById("enq-env").value,
       model: enqModel.value,
       scopes: document.getElementById("enq-scopes").value,
+      exclusive: document.getElementById("enq-exclusive").checked,
     });
     load();
   } catch (e) { err.textContent = e.message; }

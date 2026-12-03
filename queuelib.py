@@ -97,8 +97,8 @@ def project_name_for(doc, projects=None):
 def build_enqueue_record(sessions, *, title, brief, branch_slug,
                          env="host-a", project=None, scopes=None,
                          owning_chat_id=None, model=None,
-                         urgent=False, parked=False, enablement=None,
-                         projects=None):
+                         urgent=False, parked=False, exclusive=False,
+                         enablement=None, projects=None):
     """A new queued session record for the enqueue form, or raise
     ValueError. Same rules as the daemon CLI's builder: the
     duplicate branch-slug guard is per project, and the record
@@ -168,6 +168,7 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
         "quota_reset_at": None,
         "resume_requested": False,
         "start_requested": bool(urgent),
+        "exclusive": bool(exclusive),
         "fail_reason": None,
     }
 
@@ -229,6 +230,7 @@ def clean(doc, thread_taken=False, projects=None):
         "model_label": model_label(doc.get("model")),
         "provider": doc.get("provider") or provider_for(doc.get("model")),
         "start_requested": bool(doc.get("start_requested")),
+        "exclusive": bool(doc.get("exclusive")),
         "engine": doc.get("engine") or "pi",
         "brief": doc.get("brief", ""),
         "worker_status": doc.get("worker_status"),
