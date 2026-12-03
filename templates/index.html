@@ -166,6 +166,9 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 
+// Answer drafts survive the 20s re-render, keyed by session id,
+// so a poll never wipes a half-typed reply.
+const answerDrafts = {};
 function relTime(iso) {
   if (!iso) return "";
   const t = Date.parse(iso);
@@ -211,6 +214,7 @@ function entryHtml(s, actions) {
     // section (queued, running, finished, reviewed).
     `<span class="badge">${esc(s.model_label || s.model || "GLM-5.3-Flash")}</span>`,
     s.start_requested ? '<span class="badge">start requested</span>' : "",
+    s.needs_input ? '<span class="badge">Needs input</span>' : "",
   ].join("");
   const meta = [esc(s.project || "example-project"), esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
   const fin = (s.display_section === "finished" && s.finished_at)
@@ -222,8 +226,22 @@ function entryHtml(s, actions) {
       (s.fail_reason ? `<div class="fail">${esc(s.fail_reason)}</div>` : "") +
       `<div class="meta">thread ${esc(s.thread_id || "")}</div></details>`,
   ].join("") : "";
+  const needsInput = s.needs_input ? `
+    <div class="needs-input">
+      <div><strong>Needs input:</strong> ${esc(s.needs_input.question)}</div>
+      <div class="meta">Asked: ${esc(s.needs_input.at || "")}</div>
+      <textarea data-answer-input="${esc(s.id)}" rows="2" cols="50"
+        placeholder="Your answer">${esc(answerDrafts[s.id] || "")}</textarea>
+      <button data-answer-send="${esc(s.id)}">Send answer</button>
+    </div>` : "";
+  const history = (s.input_history || []).map(h => `
+    <div class="input-history">
+      <div><strong>Q:</strong> ${esc(h.question)}</div>
+      <div><strong>A:</strong> ${esc(h.answer)}</div>
+      <div class="meta">Answered: ${esc(h.answered_at || "")}</div>
+    </div>`).join("");
   return `<div class="title">${esc(s.title)}${badges}</div>
-          <div class="meta">${meta}</div>${fin}${fail}${activityHtml(s)}
+          <div class="meta">${meta}</div>${fin}${fail}${needsInput}${history}${activityHtml(s)}
           <div class="actions">${actions || ""}</div>`;
 }
 
@@ -301,6 +319,22 @@ function render(state) {
   document.querySelectorAll("select[data-model-select]").forEach(sel => {
     sel.onchange = async () => {
       try { await api(`api/sessions/${encodeURIComponent(sel.dataset.id)}/model`, {model: sel.value}); } catch (e) { alert(e.message); }
+      load();
+    };
+  });
+  document.querySelectorAll("textarea[data-answer-input]").forEach ta => {
+    ta.oninput = () => { answerDrafts[ta.dataset.answerInput] = ta.value; };
+  });
+  document.querySelectorAll("button[data-answer-send]").forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.dataset.answerSend;
+      const ta = document.querySelector(`textarea[data-answer-input="${CSS.escape(id)}"]`);
+      const text = (ta ? ta.value : "").trim();
+      if (!text) { alert("Type an answer first."); return; }
+      try {
+        await api(`api/sessions/${encodeURIComponent(id)}/answer`, {answer: text});
+        delete answerDrafts[id];
+      } catch (e) { alert(e.message); }
       load();
     };
   });

@@ -400,6 +400,20 @@ def start(session_id):
                    lambda d: d.update(start_requested=True), "start")
 
 
+@app.route("/api/sessions/<path:session_id>/answer", methods=["POST"])
+@require_api_key
+def answer(session_id):
+    # The shared answer write: the app, the web manager, and the
+    # manager recording a chat-given answer all land here. Writing
+    # the answer clears the pending question (queuelib.apply_answer).
+    body = request.get_json(force=True, silent=True) or {}
+    text = (body.get("answer") or "").strip()
+    if not text:
+        return jsonify({"error": "answer must be a non-empty string"}), 400
+    return _action(session_id, queuelib.can_answer,
+                   lambda d: queuelib.apply_answer(d, text), "answer")
+
+
 @app.route("/api/sessions/<path:session_id>/review", methods=["POST"])
 @require_api_key
 def review(session_id):

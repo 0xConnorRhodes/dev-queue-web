@@ -1376,6 +1376,79 @@ def test_queuelib_build_enqueue_record_exclusive_flag():
     assert record["exclusive"] is True
 
 
+# ------------------------------------------------------------ answers
+
+def _pending_doc():
+    return sess("q", state="running", position=0, thread_id="t-q",
+                needs_input={"question": "which host?",
+                             "at": "2026-12-02T12:30:00Z",
+                             "wake_sent": True},
+                input_history=[])
+
+
+def test_answer_writes_history_and_clears_pending(client):
+    client.fake.update(_pending_doc())
+    r = client.post("/api/sessions/q/answer", headers=KEY,
+                    json={"answer": "the laptop"})
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["needs_input"] is None
+    assert len(body["input_history"]) == 1
+    entry = body["input_history"][0]
+    assert entry["question"] == "which host?"
+    assert entry["at"] == "2026-12-02T12:30:00Z"
+    assert entry["answer"] == "the laptop"
+    assert entry["answered_at"]
+    assert entry["answer_wake_sent"] is False
+    stored = client.fake.docs["q"]
+    assert stored["needs_input"] is None
+    assert stored["input_history"][0]["answer"] == "the laptop"
+
+
+def test_answer_requires_pending_question(client):
+    r = client.post("/api/sessions/a/answer", headers=KEY,
+                    json={"answer": "x"})
+    assert r.status_code == 409
+
+
+def test_answer_rejects_empty(client):
+    client.fake.update(_pending_doc())
+    r = client.post("/api/sessions/q/answer", headers=KEY,
+                    json={"answer": "  "})
+    assert r.status_code == 400
+    r = client.post("/api/sessions/q/answer", headers=KEY, json={})
+    assert r.status_code == 400
+    assert client.fake.docs["q"]["needs_input"] is not None
+
+
+def test_answer_second_time_conflicts(client):
+    client.fake.update(_pending_doc())
+    assert client.post("/api/sessions/q/answer", headers=KEY,
+                       json={"answer": "one"}).status_code == 200
+    assert client.post("/api/sessions/q/answer", headers=KEY,
+                       json={"answer": "two"}).status_code == 409
+
+
+def test_clean_carries_input_history():
+    history = [{"question": "q?", "at": "t0", "answer": "a",
+                "answered_at": "t1", "answer_wake_sent": True}]
+    cleaned = queuelib.clean(sess("h", input_history=history))
+    assert cleaned["input_history"] == history
+    assert queuelib.clean(sess("h2"))["input_history"] == []
+
+
+def test_apply_answer_appends_newest_last():
+    doc = sess("z", needs_input={"question": "one?",
+                                 "at": "t0", "wake_sent": True})
+    queuelib.apply_answer(doc, "first", answered_at="t1")
+    doc["needs_input"] = {"question": "two?", "at": "t2",
+                          "wake_sent": True}
+    queuelib.apply_answer(doc, "second", answered_at="t3")
+    assert [e["answer"] for e in doc["input_history"]] == \
+        ["first", "second"]
+    assert doc["needs_input"] is None
+
+
 def test_clean_passes_review_packet_through():
     packet = {"built_at": "2026-12-02T00:00:00Z",
               "head_sha": "aaa111", "files_changed": [],

@@ -239,6 +239,7 @@ def clean(doc, thread_taken=False, projects=None):
         "review_log": doc.get("review_log") or [],
         "review_packet": doc.get("review_packet"),
         "needs_input": doc.get("needs_input"),
+        "input_history": doc.get("input_history") or [],
         "run_log": doc.get("run_log") or [],
         "escalated_at": doc.get("escalated_at"),
     }
@@ -538,6 +539,35 @@ def can_set_model(doc):
 
 def can_start(doc):
     return doc.get("state") == QUEUED
+
+
+def can_answer(doc):
+    """An answer can be written only while a question is pending:
+    needs_input carries one (the worker blocks on it)."""
+    return bool((doc.get("needs_input") or {}).get("question"))
+
+
+def apply_answer(doc, answer, answered_at=None):
+    """Record the operator's answer to the pending question: the pair
+    moves to input_history (newest last, so the detail history
+    reads chronologically) and the pending state clears, which
+    stops the app badging the session. The daemon wakes the
+    owning chat once per answer (answer_wake_sent)."""
+    from datetime import datetime, timezone
+    pending = doc.get("needs_input") or {}
+    entry = {
+        "question": pending.get("question"),
+        "at": pending.get("at"),
+        "answer": answer,
+        "answered_at": answered_at or datetime.now(
+            timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "answer_wake_sent": False,
+    }
+    history = doc.get("input_history") or []
+    history.append(entry)
+    doc["input_history"] = history
+    doc["needs_input"] = None
+    return entry
 
 
 def can_review(doc, thread_taken=False):
