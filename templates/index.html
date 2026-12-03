@@ -30,6 +30,16 @@
   .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   details.detail { margin-top: .3rem; font-size: .85rem; }
   details.detail summary { cursor: pointer; }
+  .latest { border-left: 3px solid #8888; background: #8881; border-radius: 4px;
+            padding: .45rem .6rem; margin-top: .45rem; font-size: .88rem; }
+  .latest-head { display: flex; justify-content: space-between; gap: 1rem; }
+  .latest-label { font-weight: 700; font-size: .72rem;
+                  letter-spacing: .05em; text-transform: uppercase; }
+  .latest-when { opacity: .7; font-size: .8rem; white-space: nowrap; }
+  .feed-row { display: flex; gap: .6rem; margin-top: .25rem; }
+  .feed-when { opacity: .7; white-space: nowrap; font-size: .8rem;
+               padding-top: .1rem; min-width: 5.5rem; }
+  .brief { white-space: pre-wrap; }
   .notice { border: 1px solid #b8860b; border-radius: 8px; padding: .5rem .8rem;
             margin: .6rem 0; font-weight: 600; }
   .glm-line { font-weight: 600; margin: .3rem 0 .2rem; }
@@ -156,6 +166,41 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 
+function relTime(iso) {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (isNaN(t)) return "";
+  const secs = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (secs < 60) return "just now";
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return mins + " min ago";
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return hrs + " h ago";
+  return Math.floor(hrs / 24) + " d ago";
+}
+
+function activityHtml(s) {
+  // Native sessions carry a status feed: the latest entry as a
+  // card on top, the whole feed newest first under it, and the
+  // brief collapsed below. Records written before the feed
+  // existed fall back to the single worker_status. Pi records
+  // carry neither field and render nothing here.
+  const log = (s.status_log || []).slice();
+  if (!log.length && s.worker_status && s.worker_status.summary) {
+    log.push({summary: s.worker_status.summary,
+              at: s.worker_status.updated_at});
+  }
+  if (!log.length) return "";
+  const latest = log[log.length - 1];
+  const feed = log.slice().reverse().map(e =>
+    `<div class="feed-row"><span class="feed-when">${esc(relTime(e.at))}</span><span>${esc(e.summary)}</span></div>`).join("");
+  const briefBlock = s.brief
+    ? `<details class="detail"><summary>Brief</summary><div class="brief">${esc(s.brief)}</div></details>` : "";
+  return `<div class="latest"><div class="latest-head"><span class="latest-label">Latest activity</span><span class="latest-when">${esc(relTime(latest.at))}</span></div><div>${esc(latest.summary)}</div></div>` +
+    `<details class="detail"><summary>Activity (${log.length})</summary>${feed}</details>` +
+    briefBlock;
+}
+
 function entryHtml(s, actions) {
   const badges = [
     s.external ? '<span class="badge">external</span>' : "",
@@ -178,7 +223,7 @@ function entryHtml(s, actions) {
       `<div class="meta">thread ${esc(s.thread_id || "")}</div></details>`,
   ].join("") : "";
   return `<div class="title">${esc(s.title)}${badges}</div>
-          <div class="meta">${meta}</div>${fin}${fail}
+          <div class="meta">${meta}</div>${fin}${fail}${activityHtml(s)}
           <div class="actions">${actions || ""}</div>`;
 }
 

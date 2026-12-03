@@ -175,7 +175,7 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
 
 def model_label(model):
     """Display label for a model id. A missing model is Muse
-    Coding (the default since 2026-11-25); an unknown id shows
+    (the default since 2026-11-25); an unknown id shows
     as itself."""
     model = model or MUSE_MODEL
     return MODELS.get(model, model)
@@ -234,6 +234,7 @@ def clean(doc, thread_taken=False, projects=None):
         "engine": doc.get("engine") or "pi",
         "brief": doc.get("brief", ""),
         "worker_status": doc.get("worker_status"),
+        "status_log": doc.get("status_log") or [],
         "review_rounds": doc.get("review_rounds", 0),
         "review_log": doc.get("review_log") or [],
         "review_packet": doc.get("review_packet"),

@@ -833,27 +833,39 @@ def test_state_includes_model_fields_all_sections(client):
     client.fake.docs["d"]["model"] = "muse/muse-coding"
     body = client.get("/api/state", headers=KEY).get_json()
     queued = {s["id"]: s for s in body["queued"]}
-    # No model on the record displays as Muse Coding (the
-    # default since 2026-11-25).
+    # No model on the record displays as Muse (the
+    # default since 2026-11-25; renamed from Muse Coding
+    # 2026-12-02: Muse is the name).
     assert queued["a"]["model"] == "muse/muse-coding"
-    assert queued["a"]["model_label"] == "Muse Coding"
+    assert queued["a"]["model_label"] == "Muse"
     assert queued["a"]["parked"] is False
     assert queued["a"]["start_requested"] is False
     running = body["running"][0]
     assert running["model"] == "muse/muse-coding"
-    assert running["model_label"] == "Muse Coding"
+    assert running["model_label"] == "Muse"
     finished = body["finished"][0]
     assert finished["model"] == "muse/muse-coding"
-    assert finished["model_label"] == "Muse Coding"
+    assert finished["model_label"] == "Muse"
     # Reviewed section carries the fields too.
     client.fake.docs["d"]["reviewed_at"] = "2026-11-23T12:00:00Z"
     body = client.get("/api/state", headers=KEY).get_json()
-    assert body["reviewed"][0]["model_label"] == "Muse Coding"
+    assert body["reviewed"][0]["model_label"] == "Muse"
     assert body["reviewed"][0]["model"] == "muse/muse-coding"
 
 
+def test_state_passes_status_log_through(client):
+    log = [{"summary": "started", "at": "2026-12-02T10:00:00Z"},
+           {"summary": "half done", "at": "2026-12-02T10:05:00Z"}]
+    client.fake.docs["a"]["status_log"] = log
+    body = client.get("/api/state", headers=KEY).get_json()
+    queued = {s["id"]: s for s in body["queued"]}
+    assert queued["a"]["status_log"] == log
+    # A record written before the feed existed shapes as empty.
+    assert queued["b"]["status_log"] == []
+
+
 def test_set_model_accepts_all_dropdown_ids(client):
-    for model, label in (("muse/muse-coding", "Muse Coding"),
+    for model, label in (("muse/muse-coding", "Muse"),
                          ("zai/glm-5.3-flash", "GLM-5.3-Flash"),
                          ("zai/glm-5.3", "GLM-5.3"),
                          ("zai/glm-5.4", "GLM-5.4")):
