@@ -235,7 +235,7 @@ def state():
     quota = _quota_state(fresh=request.args.get("fresh") == "1")
     return jsonify({
         "target": cfg.get("target", 3),
-        "native_target": cfg.get("native_target", 2),
+        "native_target": cfg.get("native_target", 10),
         "enabled": bool(cfg.get("enabled")),
         "queued": queued,
         "running": running,
@@ -328,8 +328,8 @@ def set_config():
         cfg["target"] = target
     if "native_target" in body:
         native_target = int(body["native_target"])
-        if native_target < 0 or native_target > 10:
-            return jsonify({"error": "native_target must be 0..10"}), 400
+        if native_target < 1 or native_target > 50:
+            return jsonify({"error": "native_target must be 1..50"}), 400
         cfg["native_target"] = native_target
     if "enabled" in body:
         cfg["enabled"] = bool(body["enabled"])

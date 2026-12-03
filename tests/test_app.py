@@ -360,17 +360,25 @@ def test_set_target(client):
 
 def test_set_native_target(client):
     # Unset in the config doc: the state payload reports the
-    # daemon's default (2, DEFAULT_NATIVE_TARGET in dev_queue.py).
+    # daemon's default (10, DEFAULT_NATIVE_TARGET in dev_queue.py).
     body = client.get("/api/state", headers=KEY).get_json()
-    assert body["native_target"] == 2
+    assert body["native_target"] == 10
     r = client.post("/api/config", headers=KEY,
                     json={"native_target": 4})
     assert r.status_code == 200 and r.get_json()["native_target"] == 4
     assert client.fake.docs["config"]["native_target"] == 4
     body = client.get("/api/state", headers=KEY).get_json()
     assert body["native_target"] == 4
+    # The settable range is 1..50: both ends accepted, just
+    # outside either end rejected.
     r = client.post("/api/config", headers=KEY,
-                    json={"native_target": 99})
+                    json={"native_target": 50})
+    assert r.status_code == 200 and r.get_json()["native_target"] == 50
+    r = client.post("/api/config", headers=KEY,
+                    json={"native_target": 51})
+    assert r.status_code == 400
+    r = client.post("/api/config", headers=KEY,
+                    json={"native_target": 0})
     assert r.status_code == 400
     r = client.post("/api/config", headers=KEY,
                     json={"native_target": -1})

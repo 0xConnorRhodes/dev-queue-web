@@ -61,8 +61,10 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
     <button id="save-target">Set</button>
   </span>
   <span>Native sessions target:
-    <input type="number" id="native-target" min="0" max="10">
+    <input type="number" id="native-target" min="1" max="50">
     <button id="save-native-target">Set</button>
+    <span id="native-count"></span>
+    <span class="meta">Native target changes take effect on the daemon's next cycle.</span>
   </span>
   <span>Daemon: <strong id="enabled-label"></strong>
     <button id="toggle-enabled"></button>
@@ -249,6 +251,9 @@ function render(state) {
   renderQuota(state.quota);
   document.getElementById("target").value = state.target;
   document.getElementById("native-target").value = state.native_target;
+  document.getElementById("native-count").textContent =
+    "Muse sessions: " + state.running.filter(s => s.engine === "muse-native").length
+    + " / " + state.native_target;
   document.getElementById("enabled-label").textContent = state.enabled ? "enabled" : "disabled";
   const tgl = document.getElementById("toggle-enabled");
   tgl.textContent = state.enabled ? "Disable" : "Enable";
