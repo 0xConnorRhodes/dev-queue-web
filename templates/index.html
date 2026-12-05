@@ -122,7 +122,8 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
 <script>
 const API_KEY = {{ api_key | tojson }};
 const HEADERS = {"x-api-key": API_KEY, "Content-Type": "application/json"};
-// Dropdown options, in order; all run under provider pi (server sets it).
+// Dropdown options, in order; the server derives each model's
+// engine and provider from the single registry (Muse is native).
 let MODELS = []; // fetched from api/models, the single registry
 
 // Fold state, in-page only (not persisted). Cold start matches the

@@ -1196,7 +1196,10 @@ def test_models_endpoint_returns_registry(client):
     models = r.get_json()["models"]
     assert [m["model"] for m in models] == [m for m, _, _ in queuelib.MODEL_OPTIONS]
     assert {m["model"]: m["provider"] for m in models}["claude-fable-5-2"] == "claudeAgent"
-    assert all(set(m) == {"model", "label", "provider", "aliases"} for m in models)
+    # Muse is native: it advertises no provider, and its engine.
+    assert {m["model"]: m["provider"] for m in models}["muse/muse-coding"] is None
+    assert {m["model"]: m["engine"] for m in models}["muse/muse-coding"] == "muse-native"
+    assert all(set(m) == {"model", "label", "provider", "engine", "aliases"} for m in models)
 
 
 def test_enqueue_rejects_provider_field(client):
@@ -1232,7 +1235,8 @@ def test_enqueue_defaults_when_model_omitted(client):
     assert r.status_code == 201
     doc = client.fake.docs[r.get_json()["id"]]
     assert doc["model"] == "muse/muse-coding"
-    assert doc["provider"] == "pi"
+    assert doc["engine"] == "muse-native"
+    assert doc["provider"] is None
 
 
 def test_set_model_resolves_word(client):
@@ -1367,6 +1371,22 @@ def test_clean_carries_native_fields():
 def test_clean_defaults_engine_to_pi():
     cleaned = queuelib.clean(sess("p"))
     assert cleaned["engine"] == "pi"
+
+
+def test_clean_native_record_provider_none_even_when_stale():
+    # Records written before the muse/provider fix carry a stored
+    # provider "pi" on a native Muse record; display shaping
+    # derives the provider and must not repeat the stale field.
+    cleaned = queuelib.clean(native_sess(
+        "n", model="muse/muse-coding", provider="pi"))
+    assert cleaned["engine"] == "muse-native"
+    assert cleaned["provider"] is None
+
+
+def test_clean_pi_engine_muse_record_keeps_pi_provider():
+    cleaned = queuelib.clean(sess("p", model="muse/muse-coding",
+                                  provider="pi"))
+    assert cleaned["provider"] == "pi"
 
 
 def test_clean_passes_exclusive_through():

@@ -441,8 +441,10 @@ def set_model(session_id):
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     return _action(session_id, queuelib.can_set_model,
-                   lambda d: d.update(model=model,
-                                      provider=queuelib.provider_for(model)),
+                   lambda d: d.update(
+                       model=model,
+                       provider=queuelib.record_provider(
+                           model, d.get("engine"))),
                    "set model on")
 
 

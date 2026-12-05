@@ -54,6 +54,7 @@ def is_quota_gated(doc):
 
 
 provider_for = _registry.provider_for
+record_provider = _registry.record_provider
 engine_for = _registry.engine_for
 
 
@@ -146,7 +147,7 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
         "branch_slug": branch_slug,
         "scopes": list(scopes or []),
         "owning_chat_id": owning_chat_id,
-        "provider": provider_for(model),
+        "provider": record_provider(model, engine_for(model)),
         "model": model,
         "engine": engine_for(model),
         "state": QUEUED,
@@ -228,7 +229,11 @@ def clean(doc, thread_taken=False, projects=None):
         "display_label": sublabel,
         "model": doc.get("model") or MUSE_MODEL,
         "model_label": model_label(doc.get("model")),
-        "provider": doc.get("provider") or provider_for(doc.get("model")),
+        # Provider is derived from model + engine, never read
+        # from the stored field: a native record shaped from a
+        # stale stored "pi" must not display as a Pi session.
+        "provider": record_provider(doc.get("model") or MUSE_MODEL,
+                                    doc.get("engine") or "pi"),
         "start_requested": bool(doc.get("start_requested")),
         "exclusive": bool(doc.get("exclusive")),
         "engine": doc.get("engine") or "pi",
