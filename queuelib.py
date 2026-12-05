@@ -303,6 +303,24 @@ def resume_pending(doc, now_ts=None):
     reset = _parse_iso(doc.get("quota_reset_at"))
     if reset is not None:
         return now_ts <= reset + RESUME_GRACE_SECS
+    if doc.get("state") == "closed":
+        # A closed record's wait must come from activity after
+        # the close (a follow-up run failing on the wall; the
+        # daemon mirrors it into updated_at). Activity at or
+        # before the close is the failure the session was closed
+        # with: a thin close that left quota_blocked set would
+        # otherwise promote that history to a live wait (the
+        # 2026-12-05 ghost, closed and switched to another
+        # provider, showing as waiting an hour later). The
+        # margin covers the close write itself and the daemon's
+        # first mirror save landing just after closed_at.
+        closed_ts = _parse_iso(doc.get("closed_at"))
+        if closed_ts is not None:
+            stamps = [t for t in (_parse_iso(doc.get("finished_at")),
+                                  _parse_iso(doc.get("updated_at")))
+                      if t is not None]
+            if stamps and max(stamps) <= closed_ts + 600:
+                return False
     if doc.get("external"):
         # External (discovered) records have no daemon-managed
         # resume waiting on a reset the queue never stored: the
@@ -611,6 +629,15 @@ def apply_close(doc):
     if not doc.get("closed_at"):
         doc["closed_at"] = datetime.now(timezone.utc).strftime(
             "%Y-%m-%dT%H:%M:%SZ")
+    # The close ends any wait the record was in: a quota wait, a
+    # pending resume, or a pending wake left on a closed record
+    # reads as alive. Evidence of a genuinely new post-close wait
+    # (a follow-up run failing on the wall) is stored fresh by
+    # the daemon, never inherited from before the close.
+    doc["quota_blocked"] = False
+    doc["quota_reset_at"] = None
+    doc["resume_requested"] = False
+    doc["wake_sent"] = False
     doc["thread_settled"] = True
     doc["failed_closeout_done"] = False
 

@@ -1545,3 +1545,52 @@ def test_index_inline_script_parses(client, tmp_path):
                               capture_output=True, text=True)
         assert proc.returncode == 0, (
             f"inline script block {i} does not parse:\n{proc.stderr}")
+
+
+
+def test_display_status_closed_stale_quota_never_waits():
+    # A closed record whose close left stale quota fields
+    # behind: quota_blocked set, no stored reset, and every
+    # activity stamp at or before the close. That wait is the
+    # failure the session was closed with, not a live resume:
+    # it must not promote the record to waiting.
+    doc = {"state": "closed", "thread_id": "t",
+           "thread_status": "failed", "thread_settled": False,
+           "quota_blocked": True, "quota_reset_at": None,
+           "closed_at": "2026-11-19T11:30:00Z",
+           "finished_at": "2026-11-19T11:00:00Z",
+           "updated_at": "2026-11-19T11:31:00Z"}
+    assert queuelib.resume_pending(doc, NOW) is False
+    assert queuelib.display_status(doc, NOW) == ("finished", "failed")
+    # Activity genuinely after the close (a follow-up run
+    # failing on the wall) on the same record still waits.
+    doc["updated_at"] = "2026-11-19T11:45:00Z"
+    assert queuelib.resume_pending(doc, NOW) is True
+    assert queuelib.display_status(doc, NOW) == (
+        "running", "waiting for token reset")
+    # And the same stale fields on an open record still wait.
+    doc["state"] = "failed"
+    doc["updated_at"] = "2026-11-19T11:31:00Z"
+    assert queuelib.resume_pending(doc, NOW) is True
+
+
+def test_close_clears_live_flags(client):
+    # A failed record whose quota wait already lapsed (so it is
+    # closable) still carries the stale fields; the close clears
+    # them in the same write, alongside the settle semantics.
+    client.fake.docs["x"] = sess(
+        "x", state="failed", position=0, thread_id="t-x",
+        thread_status="failed", fail_reason="boom",
+        quota_blocked=True, quota_reset_at=PAST_RESET,
+        resume_requested=True, wake_sent=True,
+        finished_at="2026-11-18T03:50:00Z")
+    r = client.post("/api/sessions/x/close", headers=KEY, json={})
+    assert r.status_code == 200
+    doc = client.fake.docs["x"]
+    assert doc["state"] == "closed"
+    assert doc["quota_blocked"] is False
+    assert doc["quota_reset_at"] is None
+    assert doc["resume_requested"] is False
+    assert doc["wake_sent"] is False
+    assert doc["thread_settled"] is True
+    assert doc["failed_closeout_done"] is False
