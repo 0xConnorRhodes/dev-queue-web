@@ -1594,3 +1594,22 @@ def test_close_clears_live_flags(client):
     assert doc["wake_sent"] is False
     assert doc["thread_settled"] is True
     assert doc["failed_closeout_done"] is False
+
+
+def test_reclose_repairs_unarranged_closeout(client):
+    # A record closed by a thinner write (no closeout flags)
+    # can be closed again through the web close, which arranges
+    # the closeout the first close skipped. Once arranged, a
+    # further close conflicts again.
+    client.fake.docs["x"] = sess(
+        "x", state="closed", position=0, thread_id="t-x",
+        closed_at="2026-11-24T10:00:00Z",
+        finished_at="2026-11-24T09:00:00Z")
+    r = client.post("/api/sessions/x/close", headers=KEY, json={})
+    assert r.status_code == 200
+    doc = client.fake.docs["x"]
+    assert doc["state"] == "closed"
+    assert doc["thread_settled"] is True
+    assert doc["failed_closeout_done"] is False
+    r = client.post("/api/sessions/x/close", headers=KEY, json={})
+    assert r.status_code == 409

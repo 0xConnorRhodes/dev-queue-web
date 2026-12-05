@@ -608,9 +608,31 @@ def can_unreview(doc):
 
 
 def can_close(doc, thread_taken=False):
-    """Close is for records shown in the Failed section only.
-    A thread already gone still closes: nothing here reads T3."""
-    return display_status(doc, thread_taken=thread_taken)[0] == "failed"
+    """Close is for records shown in the Failed section, plus
+    one repair case: a record already closed by a thinner write
+    whose thread closeout was never arranged (see
+    closeout_unarranged) can be closed again, and the second
+    close arranges the closeout the first one skipped. A
+    record whose closeout is arranged or done cannot be
+    closed again. A thread already gone still closes: nothing
+    here reads T3."""
+    return (display_status(doc, thread_taken=thread_taken)[0]
+            == "failed" or closeout_unarranged(doc))
+
+
+def closeout_unarranged(doc):
+    """Whether a closed record's thread closeout was never
+    arranged: it has a thread, and neither closeout flag exists
+    on it. The closes that arrange the closeout (this module's
+    apply_close, the daemon CLI close) set failed_closeout_done
+    or reviewed_closeout_done in the same write, so a record
+    with neither flag was closed by a thinner write (the
+    wrapper CLI, a hand edit) and its thread settle was never
+    arranged (sess-a9a9b87479c2, 2026-12-05)."""
+    return (doc.get("state") == "closed"
+            and bool(doc.get("thread_id"))
+            and doc.get("failed_closeout_done") is None
+            and doc.get("reviewed_closeout_done") is None)
 
 
 def apply_close(doc):
