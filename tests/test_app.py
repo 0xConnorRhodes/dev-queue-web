@@ -1230,13 +1230,16 @@ def test_enqueue_resolves_model_word(client):
 
 
 def test_enqueue_defaults_when_model_omitted(client):
+    # No model field at all: the record stamps the queue config's
+    # default_model (the seed, zai/glm-5.3-flash, in this fixture),
+    # not a hardcoded client-side default.
     r = client.post("/api/enqueue", headers=KEY, json={
         "title": "t", "brief": "b", "branch_slug": "word-2"})
     assert r.status_code == 201
     doc = client.fake.docs[r.get_json()["id"]]
-    assert doc["model"] == "muse/muse-coding"
-    assert doc["engine"] == "muse-native"
-    assert doc["provider"] is None
+    assert doc["model"] == "zai/glm-5.3-flash"
+    assert doc["engine"] == "pi"
+    assert doc["provider"] == "pi"
 
 
 def test_set_model_resolves_word(client):
@@ -1613,3 +1616,77 @@ def test_reclose_repairs_unarranged_closeout(client):
     assert doc["failed_closeout_done"] is False
     r = client.post("/api/sessions/x/close", headers=KEY, json={})
     assert r.status_code == 409
+
+
+# --------------------------------- config default model (2026-12-10)
+
+def test_state_carries_default_model_seed_and_options(client):
+    body = client.get("/api/state", headers=KEY).get_json()
+    # The fixture config has no default_model: the seed (the value
+    # in force when the setting moved into the config doc) shows.
+    assert body["default_model"] == "zai/glm-5.3-flash"
+    assert [m["model"] for m in body["models"]] == \
+        [m for m, _, _ in queuelib.MODEL_OPTIONS]
+
+
+def test_set_config_default_model_round_trip(client):
+    r = client.post("/api/config", headers=KEY,
+                    json={"default_model": "zai/glm-5.4"})
+    assert r.status_code == 200
+    assert r.get_json()["default_model"] == "zai/glm-5.4"
+    assert client.fake.docs["config"]["default_model"] == "zai/glm-5.4"
+    body = client.get("/api/state", headers=KEY).get_json()
+    assert body["default_model"] == "zai/glm-5.4"
+
+
+def test_set_config_default_model_resolves_words(client):
+    r = client.post("/api/config", headers=KEY,
+                    json={"default_model": "opus"})
+    assert r.status_code == 200
+    assert r.get_json()["default_model"] == "claude-opus-5-5"
+
+
+def test_set_config_default_model_rejects_unknown(client):
+    r = client.post("/api/config", headers=KEY,
+                    json={"default_model": "nope-1"})
+    assert r.status_code == 400
+    assert "nope-1" in r.get_json()["error"]
+    assert "default_model" not in client.fake.docs["config"]
+
+
+def test_enqueue_without_model_stamps_config_default(client):
+    # No model field at all: the record carries the config default
+    # (the seed here, since the fixture config has none yet).
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "dm-1"})
+    assert r.status_code == 201
+    doc = client.fake.docs[r.get_json()["id"]]
+    assert doc["model"] == "zai/glm-5.3-flash"
+    assert client.fake.docs["config"]["default_model"] == \
+        "zai/glm-5.3-flash"
+    # After the default changes, the next model-less
+    # enqueue stamps the new value.
+    client.post("/api/config", headers=KEY,
+                json={"default_model": "zai/glm-5.4"})
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "dm-2"})
+    assert r.status_code == 201
+    assert client.fake.docs[r.get_json()["id"]]["model"] == "zai/glm-5.4"
+
+
+def test_enqueue_with_invalid_stored_default_fails_loudly(client):
+    client.fake.docs["config"]["default_model"] = "nope-1"
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "dm-3"})
+    assert r.status_code == 400
+    assert "nope-1" in r.get_json()["error"]
+
+
+def test_queuelib_ensure_default_model():
+    cfg = {}
+    assert queuelib.ensure_default_model(cfg) == "zai/glm-5.3-flash"
+    assert cfg["default_model"] == "zai/glm-5.3-flash"
+    cfg = {"default_model": "zai/glm-5.4"}
+    assert queuelib.ensure_default_model(cfg) == "zai/glm-5.4"
+    with pytest.raises(ValueError):
+        queuelib.ensure_default_model({"default_model": "nope-1"})

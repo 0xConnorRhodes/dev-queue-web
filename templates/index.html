@@ -66,6 +66,9 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
     <span id="native-count"></span>
     <span class="meta">Native target changes take effect on the daemon's next cycle.</span>
   </span>
+  <span>Default model:
+    <select id="default-model" aria-label="Default model"></select>
+  </span>
   <span>Daemon: <strong id="enabled-label"></strong>
     <button id="toggle-enabled"></button>
   </span>
@@ -250,6 +253,8 @@ function entryHtml(s, actions) {
 
 function render(state) {
   renderQuota(state.quota);
+  const dm = document.getElementById("default-model");
+  if (dm.options.length && state.default_model) dm.value = state.default_model;
   document.getElementById("target").value = state.target;
   document.getElementById("native-target").value = state.native_target;
   document.getElementById("native-count").textContent =
@@ -393,6 +398,9 @@ async function loadModels() {
   const data = await api("api/models");
   MODELS = data.models.map(m => [m.model, m.label]);
   enqModel.innerHTML = MODELS.map(([m, label]) => `<option value="${esc(m)}">${esc(label)}</option>`).join("");
+  const dmSel = document.getElementById("default-model");
+  dmSel.innerHTML = MODELS.map(([m, label]) => `<option value="${esc(m)}">${esc(label)}</option>`).join("");
+  dmSel.onchange = async () => { await api("api/config", {default_model: dmSel.value}); load(); };
 }
 const enqProject = document.getElementById("enq-project");
 async function loadProjects() {

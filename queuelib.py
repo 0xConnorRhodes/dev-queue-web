@@ -38,6 +38,9 @@ disabled_reason = _registry.disabled_reason
 validate_model = _registry.validate_model
 resolve_model = _registry.resolve_model
 models_payload = _registry.models_payload
+config_default_model = _registry.config_default_model
+validate_default_model = _registry.validate_default_model
+DEFAULT_MODEL_SEED = _registry.DEFAULT_MODEL_SEED
 
 
 def is_quota_gated_model(model):
@@ -75,6 +78,18 @@ def ensure_projects(cfg):
     return cfg["projects"]
 
 
+def ensure_default_model(cfg):
+    """The config doc's default model, seeding the doc dict from
+    DEFAULT_MODEL_SEED when it has none. Returns the effective
+    value; config_default_model raises ValueError on a stored
+    value that is not a registry model, so a bad setting fails
+    loudly instead of being silently ignored. The caller persists
+    the doc when it seeds on a write path."""
+    if not (cfg or {}).get("default_model"):
+        cfg["default_model"] = DEFAULT_MODEL_SEED
+    return config_default_model(cfg)
+
+
 def project_names(projects):
     """Project names in a registry map, in registry order."""
     return list((projects or {}).keys())
@@ -99,7 +114,8 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
                          env="host-a", project=None, scopes=None,
                          owning_chat_id=None, model=None,
                          urgent=False, parked=False, exclusive=False,
-                         enablement=None, projects=None):
+                         enablement=None, projects=None,
+                         default_model=None):
     """A new queued session record for the enqueue form, or raise
     ValueError. Same rules as the daemon CLI's builder: the
     duplicate branch-slug guard is per project, and the record
@@ -112,7 +128,16 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
     if entry is None:
         raise ValueError(f"unknown project: {project!r} (known: "
                          + ", ".join(sorted(registry)) + ")")
-    model = resolve_model(model) if model else MUSE_MODEL
+    if model:
+        model = resolve_model(model)
+    elif default_model is not None:
+        # The caller read the queue config doc: its default_model
+        # is the default for a model-less enqueue (an enqueue with
+        # no model field at all stamps the config default). A
+        # stored value that is not a registry model raises loudly.
+        model = config_default_model({"default_model": default_model})
+    else:
+        model = MUSE_MODEL
     # Model is the only input: an unknown model, or one whose
     # derived provider is disabled for (env, project), is refused
     # here, before anything is written.

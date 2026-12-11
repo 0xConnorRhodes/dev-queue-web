@@ -237,6 +237,8 @@ def state():
         "target": cfg.get("target", 3),
         "native_target": cfg.get("native_target", 10),
         "enabled": bool(cfg.get("enabled")),
+        "default_model": queuelib.config_default_model(cfg),
+        "models": queuelib.models_payload(),
         "queued": queued,
         "running": running,
         "failed": failed,
@@ -288,8 +290,12 @@ def enqueue():
     cfg = db.get("config") or {}
     # The project registry lives on the config doc; seed it there
     # if this write path reaches a doc that has none yet.
-    seeded = not cfg.get("projects")
+    seeded = not cfg.get("projects") or not cfg.get("default_model")
     projects = queuelib.ensure_projects(cfg)
+    try:
+        default_model = queuelib.ensure_default_model(cfg)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     if seeded and cfg.get("_id"):
         db.update(cfg)
     try:
@@ -306,7 +312,7 @@ def enqueue():
             parked=bool(body.get("parked")),
             exclusive=bool(body.get("exclusive")),
             enablement=cfg.get("provider_enablement"),
-            projects=projects)
+            projects=projects, default_model=default_model)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     db.update(record)
@@ -333,10 +339,17 @@ def set_config():
         cfg["native_target"] = native_target
     if "enabled" in body:
         cfg["enabled"] = bool(body["enabled"])
+    if "default_model" in body:
+        try:
+            cfg["default_model"] = queuelib.validate_default_model(
+                body["default_model"])
+        except (ValueError, TypeError) as e:
+            return jsonify({"error": str(e)}), 400
     db.update(cfg)
     return jsonify({"target": cfg.get("target"),
                     "native_target": cfg.get("native_target"),
-                    "enabled": bool(cfg.get("enabled"))})
+                    "enabled": bool(cfg.get("enabled")),
+                    "default_model": cfg.get("default_model")})
 
 
 PUSH_ENDPOINTS_DOC = "push_endpoints"
