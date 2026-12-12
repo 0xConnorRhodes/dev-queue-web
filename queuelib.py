@@ -39,6 +39,7 @@ validate_model = _registry.validate_model
 resolve_model = _registry.resolve_model
 models_payload = _registry.models_payload
 config_default_model = _registry.config_default_model
+paseo_provider_model = _registry.paseo_provider_model
 validate_default_model = _registry.validate_default_model
 DEFAULT_MODEL_SEED = _registry.DEFAULT_MODEL_SEED
 
@@ -115,7 +116,7 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
                          owning_chat_id=None, model=None,
                          urgent=False, parked=False, exclusive=False,
                          enablement=None, projects=None,
-                         default_model=None):
+                         default_model=None, backend=None):
     """A new queued session record for the enqueue form, or raise
     ValueError. Same rules as the daemon CLI's builder: the
     duplicate branch-slug guard is per project, and the record
@@ -142,6 +143,20 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
     # derived provider is disabled for (env, project), is refused
     # here, before anything is written.
     validate_model(model, env, entry["name"], enablement)
+    engine = engine_for(model)
+    if backend is not None and backend not in ("t3", "paseo"):
+        raise ValueError(f"unknown backend: {backend!r} "
+                         "(known: t3, paseo)")
+    if engine == "muse-native":
+        if backend is not None:
+            raise ValueError("muse-native sessions have no backend")
+        backend = None
+    else:
+        backend = backend or "t3"
+        if backend == "paseo":
+            # Same enqueue-time mapping check as the daemon's
+            # builder: an unmappable model can never run there.
+            paseo_provider_model(model)
     for s in sessions:
         if s.get("state") in ("closed", "cancelled"):
             continue
@@ -172,9 +187,12 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
         "branch_slug": branch_slug,
         "scopes": list(scopes or []),
         "owning_chat_id": owning_chat_id,
-        "provider": record_provider(model, engine_for(model)),
+        "provider": record_provider(model, engine),
         "model": model,
-        "engine": engine_for(model),
+        "engine": engine,
+        "backend": backend,
+        "agent_id": None,
+        "workspace_id": None,
         "state": QUEUED,
         "paused": False,
         "parked": bool(parked),

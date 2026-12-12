@@ -311,6 +311,7 @@ def enqueue():
             model=model, urgent=bool(body.get("urgent")),
             parked=bool(body.get("parked")),
             exclusive=bool(body.get("exclusive")),
+            backend=body.get("backend"),
             enablement=cfg.get("provider_enablement"),
             projects=projects, default_model=default_model)
     except ValueError as e:

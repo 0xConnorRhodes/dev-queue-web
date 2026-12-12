@@ -1718,3 +1718,25 @@ def test_clean_native_record_has_no_backend():
                             engine="muse-native",
                             model="muse/muse-coding"))
     assert c["backend"] is None
+
+
+def test_enqueue_record_backend_fields():
+    projects = {"example-project": {"name": "example-project", "project_id": "p1",
+                          "project_path": "/repo"}}
+    rec = queuelib.build_enqueue_record(
+        [], title="t", brief="b", branch_slug="x", project="example-project",
+        model="glm flash", projects=projects, backend="paseo")
+    assert rec["backend"] == "paseo"
+    assert rec["agent_id"] is None
+    rec = queuelib.build_enqueue_record(
+        [], title="t", brief="b", branch_slug="x", project="example-project",
+        model="glm flash", projects=projects)
+    assert rec["backend"] == "t3"
+    try:
+        queuelib.build_enqueue_record(
+            [], title="t", brief="b", branch_slug="x",
+            project="example-project", model="glm flash", projects=projects,
+            backend="smoke-signals")
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
