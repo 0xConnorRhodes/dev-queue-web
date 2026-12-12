@@ -1731,7 +1731,7 @@ def test_enqueue_record_backend_fields():
     rec = queuelib.build_enqueue_record(
         [], title="t", brief="b", branch_slug="x", project="example-project",
         model="glm flash", projects=projects)
-    assert rec["backend"] == "t3"
+    assert rec["backend"] == "paseo"  # cutover default (2026-12-11)
     try:
         queuelib.build_enqueue_record(
             [], title="t", brief="b", branch_slug="x",

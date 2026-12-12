@@ -152,7 +152,7 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
             raise ValueError("muse-native sessions have no backend")
         backend = None
     else:
-        backend = backend or "t3"
+        backend = backend or "paseo"
         if backend == "paseo":
             # Same enqueue-time mapping check as the daemon's
             # builder: an unmappable model can never run there.
