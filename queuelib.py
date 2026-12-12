@@ -486,6 +486,27 @@ def display_status(doc, now_ts=None, thread_taken=False):
         if state == "closed":
             return ("finished", "")
         return ("hidden", "")
+    if doc.get("backend") == "paseo":
+        # Paseo sessions have no T3 thread: like native records,
+        # the record state is the whole truth (the daemon mirrors
+        # the agent's status onto it). Without this branch a
+        # paseo record fell into the threadless fallback below
+        # and finished/running paseo sessions showed as hidden.
+        if state in ("queued", "launching"):
+            return ("queued", "")
+        if state == "running":
+            return ("running", "working")
+        if state == "quota_paused":
+            if resume_pending(doc, now_ts):
+                return ("running", "waiting for token reset")
+            return ("failed", "failed")
+        if state == "finished":
+            return ("finished", "")
+        if state == "failed":
+            return ("failed", "failed")
+        if state == "closed":
+            return ("finished", "")
+        return ("hidden", "")
     if not doc.get("thread_id"):
         if state in ("queued", "launching"):
             return ("queued", "")

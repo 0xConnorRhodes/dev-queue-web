@@ -1754,3 +1754,17 @@ def test_apply_resume_sets_resume_requested_for_paseo_agent():
     doc = sess("n1", state="queued", parked=True)
     queuelib.apply_resume(doc)
     assert doc.get("resume_requested") is not True
+
+
+def test_display_status_paseo_record_states():
+    base = dict(backend="paseo", agent_id="agent-7")
+    assert queuelib.display_status(
+        sess("p1", state="running", **base)) == ("running", "working")
+    assert queuelib.display_status(
+        sess("p2", state="finished", **base)) == ("finished", "")
+    assert queuelib.display_status(
+        sess("p3", state="failed", **base)) == ("failed", "failed")
+    assert queuelib.display_status(
+        sess("p4", state="closed", **base)) == ("finished", "")
+    c = queuelib.clean(sess("p5", state="finished", **base))
+    assert c["display_section"] == "finished"
