@@ -606,12 +606,13 @@ def can_resume(doc):
 
 
 def apply_resume(doc):
-    """Unpark. With a thread, the daemon resumes it by
+    """Unpark. With a live session handle (a T3 thread, or a
+    Paseo agent on the paseo backend), the daemon resumes it by
     follow-up, signalled by resume_requested; without one the
     record simply returns to normal queue eligibility."""
     doc["parked"] = False
     doc["paused"] = False
-    if doc.get("thread_id"):
+    if doc.get("thread_id") or doc.get("agent_id"):
         doc["resume_requested"] = True
 
 

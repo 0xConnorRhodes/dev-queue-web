@@ -1740,3 +1740,17 @@ def test_enqueue_record_backend_fields():
         raise AssertionError("expected ValueError")
     except ValueError:
         pass
+
+
+def test_apply_resume_sets_resume_requested_for_paseo_agent():
+    doc = sess("p1", state="queued", parked=True, backend="paseo",
+               agent_id="agent-7")
+    queuelib.apply_resume(doc)
+    assert doc["parked"] is False
+    assert doc["resume_requested"] is True
+    doc = sess("t1", state="queued", parked=True, thread_id="t-1")
+    queuelib.apply_resume(doc)
+    assert doc["resume_requested"] is True
+    doc = sess("n1", state="queued", parked=True)
+    queuelib.apply_resume(doc)
+    assert doc.get("resume_requested") is not True
