@@ -219,18 +219,24 @@ function entryHtml(s, actions) {
     // The model powering the session, on every card in every
     // section (queued, running, finished, reviewed).
     `<span class="badge">${esc(s.model_label || s.model || "GLM-5.3-Flash")}</span>`,
+    // Backend badge (T3 -> Paseo migration): native records
+    // have no backend; pi records show T3 or Paseo.
+    s.backend ? `<span class="badge">${esc(s.backend === "paseo" ? "Paseo" : "T3")}</span>` : "",
     s.start_requested ? '<span class="badge">start requested</span>' : "",
     s.needs_input ? '<span class="badge">Needs input</span>' : "",
   ].join("");
   const meta = [esc(s.project || "example-project"), esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
   const fin = (s.display_section === "finished" && s.finished_at)
     ? `<div class="meta">completed ${esc(s.finished_at)}</div>` : "";
+  const agentLine = s.backend === "paseo" && s.agent_id ? `<div class="meta">paseo agent ${esc(s.agent_id)}${s.paseo_url ? ` · <a href="${esc(s.paseo_url)}" target="_blank" rel="noopener">open in Paseo</a>` : ""}</div>` : "";
   const fail = s.display_section === "failed" ? [
     s.finished_at ? `<div class="meta">failed ${esc(s.finished_at)}</div>` : "",
     s.fail_reason ? `<div class="meta fail truncate">${esc(s.fail_reason)}</div>` : "",
     `<details class="detail"><summary>Details</summary>` +
       (s.fail_reason ? `<div class="fail">${esc(s.fail_reason)}</div>` : "") +
-      `<div class="meta">thread ${esc(s.thread_id || "")}</div></details>`,
+      (s.backend === "paseo"
+        ? `<div class="meta">agent ${esc(s.agent_id || "")}</div>`
+        : `<div class="meta">thread ${esc(s.thread_id || "")}</div>`) + `</details>`,
   ].join("") : "";
   const needsInput = s.needs_input ? `
     <div class="needs-input">
@@ -247,7 +253,7 @@ function entryHtml(s, actions) {
       <div class="meta">Answered: ${esc(h.answered_at || "")}</div>
     </div>`).join("");
   return `<div class="title">${esc(s.title)}${badges}</div>
-          <div class="meta">${meta}</div>${fin}${fail}${needsInput}${history}${activityHtml(s)}
+          <div class="meta">${meta}</div>${agentLine}${fin}${fail}${needsInput}${history}${activityHtml(s)}
           <div class="actions">${actions || ""}</div>`;
 }
 

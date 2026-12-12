@@ -1690,3 +1690,31 @@ def test_queuelib_ensure_default_model():
     assert queuelib.ensure_default_model(cfg) == "zai/glm-5.4"
     with pytest.raises(ValueError):
         queuelib.ensure_default_model({"default_model": "nope-1"})
+
+
+# ------------------------------------------------------------ paseo backend
+
+def test_clean_paseo_record_fields():
+    c = queuelib.clean(sess(
+        "p1", state="running", backend="paseo", agent_id="agent-7",
+        workspace_id="wks-7", env="host-b"))
+    assert c["backend"] == "paseo"
+    assert c["agent_id"] == "agent-7"
+    assert c["workspace_id"] == "wks-7"
+    assert c["branch"] == "paseo/p1"
+    assert c["paseo_url"] == "http://host-b.example.ts.net:6767"
+
+
+def test_clean_legacy_record_is_t3():
+    c = queuelib.clean(sess("t1", state="running", thread_id="t-1"))
+    assert c["backend"] == "t3"
+    assert c["agent_id"] is None
+    assert c["branch"] == "t3/t1"
+    assert c["paseo_url"] is None
+
+
+def test_clean_native_record_has_no_backend():
+    c = queuelib.clean(sess("n1", state="running",
+                            engine="muse-native",
+                            model="muse/muse-coding"))
+    assert c["backend"] is None

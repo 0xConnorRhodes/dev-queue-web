@@ -222,6 +222,22 @@ def clean(doc, thread_taken=False, projects=None):
         last_finish = {"at": doc["finished_at"],
                        "outcome": doc.get("state", "")}
     section, sublabel = display_status(doc, thread_taken=thread_taken)
+    # Backend (Phase 2 of the T3->Paseo migration): records
+    # written before the field existed are T3 records; a
+    # muse-native record has no backend. The branch prefix
+    # follows the backend (paseo/<slug> on Paseo, t3/<slug> on
+    # T3). paseo_url is the host daemon's endpoint: Paseo
+    # 0.21.1 serves no per-agent web page (its app connects to
+    # the daemon endpoint), so the endpoint plus the agent id
+    # is the deepest link that exists.
+    if (doc.get("engine") or "pi") == "muse-native":
+        backend = None
+    else:
+        backend = doc.get("backend") or "t3"
+    branch_prefix = "paseo/" if backend == "paseo" else "t3/"
+    paseo_url = None
+    if backend == "paseo" and doc.get("env"):
+        paseo_url = (f"http://{doc['env']}.example.ts.net:6767")
     return {
         "id": doc.get("_id"),
         "title": doc.get("title", ""),
@@ -233,10 +249,14 @@ def clean(doc, thread_taken=False, projects=None):
         "parked": bool(doc.get("parked")),
         "resume_requested": bool(doc.get("resume_requested")),
         "position": doc.get("position", 0),
-        "branch": ("t3/" + doc["branch_slug"]) if doc.get("branch_slug")
-                  else "",
+        "branch": (branch_prefix + doc["branch_slug"])
+                  if doc.get("branch_slug") else "",
         "scopes": doc.get("scopes", []),
         "thread_id": doc.get("thread_id"),
+        "backend": backend,
+        "agent_id": doc.get("agent_id"),
+        "workspace_id": doc.get("workspace_id"),
+        "paseo_url": paseo_url,
         "external": bool(doc.get("external")),
         "owning_chat_id": doc.get("owning_chat_id"),
         "created_at": doc.get("created_at", ""),
