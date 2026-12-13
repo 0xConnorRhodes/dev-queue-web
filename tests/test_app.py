@@ -1661,7 +1661,7 @@ def test_paseo_server_ids_parsing():
         "host-a=srv_a,host-b=srv_b,host-c=srv_c") == {
             "host-a": "srv_a", "host-b": "srv_b",
             "host-c": "srv_c"}
-    # Whitespace also works, so the nix config may use either.
+    # Whitespace also works, so the host config may use either.
     assert queuelib._parse_paseo_server_ids(
         "host-a=srv_a host-b=srv_b\nhost-c=srv_c") == {
             "host-a": "srv_a", "host-b": "srv_b",
