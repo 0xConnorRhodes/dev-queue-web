@@ -224,8 +224,11 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
 # serverId (`paseo daemon status`); the web app's route for one
 # agent on one host is /h/<serverId>/agent/<agentId>. The
 # host→serverId map comes from PASEO_SERVER_IDS (plain config in
-# the host service config: "host=srv_x host2=srv_y" — serverIds are public
+# the host service config: "host=srv_x,host2=srv_y" — serverIds are public
 # identifiers, carried by every pairing link, not credentials).
+# Comma-separated on purpose: a systemd Environment= item splits
+# on spaces, so a space-separated value silently truncates at the
+# first host.
 # The link itself must never carry a pairing offer, daemon
 # password, or any other secret: pairing is a one-time,
 # browser-side step.
@@ -233,8 +236,9 @@ PASEO_WEB_URL = _os.environ.get("PASEO_WEB_URL", "https://app.paseo.sh")
 
 
 def _parse_paseo_server_ids(value):
-    """"host=srv_x host2=srv_y" (any whitespace) → dict."""
-    return dict(pair.split("=", 1) for pair in (value or "").split()
+    """"host=srv_x,host2=srv_y" (commas or whitespace) → dict."""
+    return dict(pair.split("=", 1) for pair in
+                (value or "").replace(",", " ").split()
                 if "=" in pair)
 
 
