@@ -1694,7 +1694,24 @@ def test_queuelib_ensure_default_model():
 
 # ------------------------------------------------------------ paseo backend
 
-def test_clean_paseo_record_fields():
+# Fake serverIds, one shape per host: the map lives in
+# the host service config config, the tests pin the link shape, not the
+# deployment's current ids.
+SERVER_IDS = {"host-a": "srv_mf", "host-b": "srv_tp",
+              "host-c": "srv_vo"}
+
+
+def test_paseo_server_ids_parsing():
+    assert queuelib._parse_paseo_server_ids(
+        "host-a=srv_a host-b=srv_b\nhost-c=srv_c") == {
+            "host-a": "srv_a", "host-b": "srv_b",
+            "host-c": "srv_c"}
+    assert queuelib._parse_paseo_server_ids("") == {}
+    assert queuelib._parse_paseo_server_ids("garbage") == {}
+
+
+def test_clean_paseo_record_fields(monkeypatch):
+    monkeypatch.setattr(queuelib, "PASEO_SERVER_IDS", SERVER_IDS)
     c = queuelib.clean(sess(
         "p1", state="running", backend="paseo", agent_id="agent-7",
         workspace_id="wks-7", env="host-b"))
@@ -1702,7 +1719,56 @@ def test_clean_paseo_record_fields():
     assert c["agent_id"] == "agent-7"
     assert c["workspace_id"] == "wks-7"
     assert c["branch"] == "paseo/p1"
-    assert c["paseo_url"] == "http://host-b.example.ts.net:6767"
+    # The link is the Paseo web app deep link (the browser pairs
+    # through Paseo's relay), not the host's tailnet endpoint:
+    # it must open off the tailnet too (a phone).
+    assert c["paseo_url"] == "https://app.paseo.sh/h/srv_tp/agent/agent-7"
+
+
+def test_paseo_link_names_host_server_and_agent(monkeypatch):
+    # One deep link per host: app.paseo.sh, that host's serverId,
+    # the session's own agent. And nothing credential-shaped:
+    # no query string, no pairing offer (pairing is a one-time
+    # browser-side step).
+    from urllib.parse import urlparse
+    monkeypatch.setattr(queuelib, "PASEO_SERVER_IDS", SERVER_IDS)
+    for env_name, server_id in SERVER_IDS.items():
+        c = queuelib.clean(sess("p1", state="running", backend="paseo",
+                                agent_id="agent-7", env=env_name))
+        assert c["paseo_url"] == (
+            f"https://app.paseo.sh/h/{server_id}/agent/agent-7")
+        parts = urlparse(c["paseo_url"])
+        assert (parts.scheme, parts.netloc) == ("https", "app.paseo.sh")
+        assert parts.path == f"/h/{server_id}/agent/agent-7"
+        assert parts.query == ""
+        assert "offer" not in parts.fragment
+        assert "key" not in c["paseo_url"].lower()
+
+
+def test_paseo_link_needs_agent_and_known_host(monkeypatch):
+    monkeypatch.setattr(queuelib, "PASEO_SERVER_IDS", SERVER_IDS)
+    # Not launched yet: no agent id, nothing to land on.
+    c = queuelib.clean(sess("p1", state="queued", backend="paseo",
+                            env="host-a"))
+    assert c["paseo_url"] is None
+    # Host with no configured serverId: no link rather than a
+    # dead tailnet URL.
+    c = queuelib.clean(sess("p2", state="running", backend="paseo",
+                            agent_id="agent-9", env="freeside"))
+    assert c["paseo_url"] is None
+
+
+def test_api_state_ships_paseo_deep_link(client, monkeypatch):
+    # The page builds the "open in Paseo" anchor from the API
+    # payload, so the payload itself must carry the deep link.
+    monkeypatch.setattr(queuelib, "PASEO_SERVER_IDS", SERVER_IDS)
+    client.fake.docs["p1"] = sess(
+        "p1", state="running", backend="paseo", agent_id="agent-7",
+        env="host-a", position=0, launched_at="2026-12-12T10:00:00Z")
+    body = client.get("/api/state", headers=KEY).get_json()
+    running = {s["id"]: s for s in body["running"]}
+    assert running["p1"]["paseo_url"] == (
+        "https://app.paseo.sh/h/srv_mf/agent/agent-7")
 
 
 def test_clean_legacy_record_is_t3():

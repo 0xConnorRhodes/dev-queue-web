@@ -217,6 +217,41 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
     }
 
 
+# "Open in Paseo" links point at the Paseo web app
+# (app.paseo.sh), whose browser client reaches the host daemon
+# through Paseo's relay — so the link works from machines off the
+# tailnet (the a phone). Each host daemon publishes a stable
+# serverId (`paseo daemon status`); the web app's route for one
+# agent on one host is /h/<serverId>/agent/<agentId>. The
+# host→serverId map comes from PASEO_SERVER_IDS (plain config in
+# the host service config: "host=srv_x host2=srv_y" — serverIds are public
+# identifiers, carried by every pairing link, not credentials).
+# The link itself must never carry a pairing offer, daemon
+# password, or any other secret: pairing is a one-time,
+# browser-side step.
+PASEO_WEB_URL = _os.environ.get("PASEO_WEB_URL", "https://app.paseo.sh")
+
+
+def _parse_paseo_server_ids(value):
+    """"host=srv_x host2=srv_y" (any whitespace) → dict."""
+    return dict(pair.split("=", 1) for pair in (value or "").split()
+                if "=" in pair)
+
+
+PASEO_SERVER_IDS = _parse_paseo_server_ids(
+    _os.environ.get("PASEO_SERVER_IDS", ""))
+
+
+def paseo_web_url(env_name, agent_id):
+    """Deep link to one agent on one host via the Paseo web app,
+    or None when the host has no configured serverId or the
+    record has no agent yet (nothing to land on)."""
+    server_id = PASEO_SERVER_IDS.get(env_name or "")
+    if server_id and agent_id:
+        return (f"{PASEO_WEB_URL}/h/{server_id}/agent/{agent_id}")
+    return None
+
+
 def model_label(model):
     """Display label for a model id. A missing model is Muse
     (the default since 2026-11-25); an unknown id shows
@@ -244,18 +279,18 @@ def clean(doc, thread_taken=False, projects=None):
     # written before the field existed are T3 records; a
     # muse-native record has no backend. The branch prefix
     # follows the backend (paseo/<slug> on Paseo, t3/<slug> on
-    # T3). paseo_url is the host daemon's endpoint: Paseo
-    # 0.21.1 serves no per-agent web page (its app connects to
-    # the daemon endpoint), so the endpoint plus the agent id
-    # is the deepest link that exists.
+    # T3). paseo_url is the Paseo web app deep link for the
+    # record's agent on its host (see paseo_web_url): the
+    # tailnet daemon endpoint it replaced is unreachable from
+    # off-tailnet machines.
     if (doc.get("engine") or "pi") == "muse-native":
         backend = None
     else:
         backend = doc.get("backend") or "t3"
     branch_prefix = "paseo/" if backend == "paseo" else "t3/"
     paseo_url = None
-    if backend == "paseo" and doc.get("env"):
-        paseo_url = (f"http://{doc['env']}.example.ts.net:6767")
+    if backend == "paseo":
+        paseo_url = paseo_web_url(doc.get("env"), doc.get("agent_id"))
     return {
         "id": doc.get("_id"),
         "title": doc.get("title", ""),
