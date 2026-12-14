@@ -1477,7 +1477,7 @@ def test_push_register_and_unregister(client):
 
 def test_push_register_rejects_non_https_and_missing_fields(client):
     r = client.post("/api/push/register", headers=KEY, json={
-        "device_id": "dev-1", "endpoint": "http://127.0.0.1:5984/x"})
+        "device_id": "dev-1", "endpoint": "http://127.0.0.1:9999/x"})
     assert r.status_code == 400
     r = client.post("/api/push/register", headers=KEY,
                     json={"device_id": "dev-1"})
