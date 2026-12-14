@@ -1,28 +1,27 @@
-"""Dev Queue — the T3 dev session queue, on the web.
+"""Dev session queue web: the dev session queue, on the web.
 
-tools.example.com/personal/dev_session_queue, behind the host's SSO. Backed by
-the CouchDB database `dev-session-queue` (provisioned in
-the host's database provisioning), shared with the queue daemon and
-the manager's queue script.
+A Flask blueprint package for a shared web-tools host: the host
+calls dev_queue_web.register(host_app, url_prefix) and serves the
+tool at that prefix behind its own SSO. Backed by a CouchDB
+database (default `dev-session-queue`), shared with the queue
+daemon and the manager script that drive the same records.
 
 Shows the queue in its single order plus running and finished
-sessions, and lets the operator reorder, park, resume, and cancel waiting
-entries, and set the daemon's target. All actions are per-entry; the
-daemon stays the only actor that launches or stops anything. Park
-is the only hold; there is no pause.
+sessions, and lets the operator reorder, park, resume, and cancel
+waiting entries, and set the daemon's target. All actions are
+per-entry; the daemon stays the only actor that launches or stops
+anything. Park is the only hold; there is no pause.
 
 All API routes require the dedicated viewer key (DEV_QUEUE_API_KEY,
-injected as DEV_QUEUE_API_KEY by the host). The index page embeds it
-so the browser can call the API, following the saves pattern. It is
-NOT any master server key.
+provided by the host). The index page embeds it so the browser can
+call the API. It is NOT any master server key.
 
-The GLM token gauge (always visible near the top) reads Z.ai's quota
-monitor server-side with the key from the host configuration, injected as
-ZAI_API_KEY. That key NEVER reaches the browser: the page only ever
-sees the percentage. Same call as the dev-queue daemon's quota gate
-(the queue daemon quota_state) and the the queue's Android manager gauge
-gauge: raw key in the Authorization header (not Bearer — that is the
-placement registered for this account), redirects disabled, the 5h
+The GLM token gauge (always visible near the top) reads Z.ai's
+quota monitor server-side with the key from the host configuration
+(ZAI_API_KEY). That key NEVER reaches the browser: the page only
+ever sees the percentage. Same call as the queue daemon's quota
+gate and the queue's Android manager gauge: raw key in the
+Authorization header (not Bearer), redirects disabled, the 5h
 TOKENS_LIMIT row (unit 3, number 5), whose `percentage` is USED.
 """
 
@@ -35,14 +34,38 @@ from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
+from flask import Blueprint, jsonify, render_template, request
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import queuelib  # noqa: E402
-from _couch import CouchDB  # noqa: E402
+from . import queuelib  # noqa: E402
+from .couch import CouchDB  # noqa: E402
 
-app = Flask(__name__)
-app.json.ensure_ascii = False
+bp = Blueprint("dev_queue_web", __name__,
+               template_folder="templates")
+
+# The package version, stamped on every response this blueprint
+# serves. The host deploys this package by fast-forwarding a
+# serving clone and restarting, so the header is the live version
+# signal: `curl -I` the page and compare with the repo.
+VERSION = "0.1.0"
+
+
+@bp.after_request
+def _version_header(response):
+    response.headers["X-Dev-Queue-Web"] = VERSION
+    return response
+
+
+def register(host_app, url_prefix):
+    """Mount this tool on the shared web-tools host.
+
+    The mount contract: the host calls register() with its Flask
+    app and the URL prefix for this tool. The one host-level
+    setting this package depends on is unescaped UTF-8 JSON, which
+    the standalone app set for itself before the split; register()
+    sets it on the host so responses stay byte-identical.
+    """
+    host_app.json.ensure_ascii = False
+    host_app.register_blueprint(bp, url_prefix=url_prefix)
 
 DB_NAME = os.getenv("DEV_QUEUE_DB", "dev-session-queue")
 _KEY_ENV = "DEV_QUEUE_" + "API_KEY"
@@ -172,7 +195,7 @@ def _get_session(db, session_id):
     return doc
 
 
-@app.route("/")
+@bp.route("/")
 def index():
     return render_template("index.html", api_key=API_KEY)
 
@@ -188,7 +211,7 @@ def _open_threads(sessions):
             and s.get("state") not in ("closed", "cancelled")}
 
 
-@app.route("/api/state", methods=["GET"])
+@bp.route("/api/state", methods=["GET"])
 @require_api_key
 def state():
     db = _db()
@@ -234,6 +257,7 @@ def state():
     # sends fresh=1 so a manual refresh bypasses the quota cache.
     quota = _quota_state(fresh=request.args.get("fresh") == "1")
     return jsonify({
+        "envs": sorted(cfg.get("envs") or []),
         "target": cfg.get("target", 3),
         "native_target": cfg.get("native_target", 10),
         "enabled": bool(cfg.get("enabled")),
@@ -250,13 +274,13 @@ def state():
     })
 
 
-@app.route("/api/models", methods=["GET"])
+@bp.route("/api/models", methods=["GET"])
 @require_api_key
 def models():
     return jsonify({"models": queuelib.models_payload()})
 
 
-@app.route("/api/projects", methods=["GET"])
+@bp.route("/api/projects", methods=["GET"])
 @require_api_key
 def projects():
     db = _db()
@@ -265,8 +289,8 @@ def projects():
         cfg.get("projects"))})
 
 
-@app.route("/api/enqueue", methods=["POST"])
-@app.route("/api/create", methods=["POST"])
+@bp.route("/api/enqueue", methods=["POST"])
+@bp.route("/api/create", methods=["POST"])
 @require_api_key
 def enqueue():
     body = request.get_json(force=True, silent=True) or {}
@@ -303,7 +327,9 @@ def enqueue():
             _sessions(db), title=title, brief=brief,
             branch_slug=branch_slug,
             env=body.get("env") or "host-a",
-            project=body.get("project") or body.get("project_key") or "example-project",
+            project=(body.get("project")
+                     or body.get("project_key")
+                     or (next(iter(projects)) if projects else None)),
             scopes=scopes,
             owning_chat_id=(body.get("owning_chat_id")
                             or body.get("owning_chat")
@@ -320,7 +346,7 @@ def enqueue():
     return jsonify(queuelib.clean(record, projects=projects)), 201
 
 
-@app.route("/api/config", methods=["POST"])
+@bp.route("/api/config", methods=["POST"])
 @require_api_key
 def set_config():
     body = request.get_json(force=True) or {}
@@ -361,7 +387,7 @@ def _push_devices(db):
     return doc, dict(doc.get("devices") or {})
 
 
-@app.route("/api/push/register", methods=["POST"])
+@bp.route("/api/push/register", methods=["POST"])
 @require_api_key
 def push_register():
     """Store a device's UnifiedPush endpoint (upsert by device id).
@@ -389,7 +415,7 @@ def push_register():
     return jsonify({"devices": len(devices)})
 
 
-@app.route("/api/push/unregister", methods=["POST"])
+@bp.route("/api/push/unregister", methods=["POST"])
 @require_api_key
 def push_unregister():
     body = request.get_json(force=True, silent=True) or {}
@@ -420,7 +446,7 @@ def _action(session_id, guard, apply_fn, verb):
     return jsonify(queuelib.clean(doc, projects=cfg.get("projects")))
 
 
-@app.route("/api/sessions/<path:session_id>/park", methods=["POST"])
+@bp.route("/api/sessions/<path:session_id>/park", methods=["POST"])
 @require_api_key
 def park(session_id):
     # Park only edits the record. Settling the thread and, on
@@ -429,21 +455,21 @@ def park(session_id):
                    queuelib.apply_park, "park")
 
 
-@app.route("/api/sessions/<path:session_id>/resume", methods=["POST"])
+@bp.route("/api/sessions/<path:session_id>/resume", methods=["POST"])
 @require_api_key
 def resume(session_id):
     return _action(session_id, queuelib.can_resume,
                    queuelib.apply_resume, "resume")
 
 
-@app.route("/api/sessions/<path:session_id>/cancel", methods=["POST"])
+@bp.route("/api/sessions/<path:session_id>/cancel", methods=["POST"])
 @require_api_key
 def cancel(session_id):
     return _action(session_id, queuelib.can_cancel,
                    lambda d: d.update(state="cancelled"), "cancel")
 
 
-@app.route("/api/sessions/<path:session_id>/model", methods=["POST"])
+@bp.route("/api/sessions/<path:session_id>/model", methods=["POST"])
 @require_api_key
 def set_model(session_id):
     body = request.get_json(force=True, silent=True) or {}
@@ -462,14 +488,14 @@ def set_model(session_id):
                    "set model on")
 
 
-@app.route("/api/sessions/<path:session_id>/start", methods=["POST"])
+@bp.route("/api/sessions/<path:session_id>/start", methods=["POST"])
 @require_api_key
 def start(session_id):
     return _action(session_id, queuelib.can_start,
                    lambda d: d.update(start_requested=True), "start")
 
 
-@app.route("/api/sessions/<path:session_id>/answer", methods=["POST"])
+@bp.route("/api/sessions/<path:session_id>/answer", methods=["POST"])
 @require_api_key
 def answer(session_id):
     # The shared answer write: the app, the web manager, and the
@@ -483,7 +509,7 @@ def answer(session_id):
                    lambda d: queuelib.apply_answer(d, text), "answer")
 
 
-@app.route("/api/sessions/<path:session_id>/review", methods=["POST"])
+@bp.route("/api/sessions/<path:session_id>/review", methods=["POST"])
 @require_api_key
 def review(session_id):
     def mark(d):
@@ -497,7 +523,7 @@ def review(session_id):
     return _action(session_id, guard, mark, "review")
 
 
-@app.route("/api/sessions/<path:session_id>/close", methods=["POST"])
+@bp.route("/api/sessions/<path:session_id>/close", methods=["POST"])
 @require_api_key
 def close(session_id):
     # Close a Failed record with settle semantics. The daemon
@@ -511,14 +537,14 @@ def close(session_id):
     return _action(session_id, guard, queuelib.apply_close, "close")
 
 
-@app.route("/api/sessions/<path:session_id>/unreview", methods=["POST"])
+@bp.route("/api/sessions/<path:session_id>/unreview", methods=["POST"])
 @require_api_key
 def unreview(session_id):
     return _action(session_id, queuelib.can_unreview,
                    lambda d: d.pop("reviewed_at", None), "unreview")
 
 
-@app.route("/api/sessions/<path:session_id>/move", methods=["POST"])
+@bp.route("/api/sessions/<path:session_id>/move", methods=["POST"])
 @require_api_key
 def move(session_id):
     body = request.get_json(force=True) or {}
@@ -532,7 +558,7 @@ def move(session_id):
     return jsonify({"moved": session_id, "changes": changes})
 
 
-@app.route("/api/reorder", methods=["POST"])
+@bp.route("/api/reorder", methods=["POST"])
 @require_api_key
 def reorder():
     body = request.get_json(force=True) or {}

@@ -1,5 +1,4 @@
 import copy
-import os
 import re
 import shutil
 import subprocess
@@ -7,23 +6,11 @@ import sys
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
-os.environ["DEV_QUEUE_API_KEY"] = "test-api-key-for-testing"
-os.environ.pop("ZAI_API_KEY", None)
-os.environ.pop("ZAI_QUOTA_URL", None)
+from dev_queue_web import blueprint as app_module  # noqa: E402
+from dev_queue_web import queuelib  # noqa: E402
+from conftest import sess  # noqa: E402
 
-import queuelib  # noqa: E402
-import app as app_module  # noqa: E402
-
-
-def sess(_id, state="queued", position=10, parked=False, **kw):
-    doc = {"_id": _id, "type": "session", "title": _id, "env": "host-b",
-           "state": state, "position": position, "parked": parked,
-           "branch_slug": _id, "scopes": [], "_rev": "1-x"}
-    doc.update(kw)
-    return doc
 
 
 # ------------------------------------------------------------ queuelib
@@ -51,41 +38,6 @@ def test_move_swaps_neighbours():
 
 
 # ------------------------------------------------------------ API
-
-class FakeDB:
-    def __init__(self, docs):
-        self.docs = {d["_id"]: copy.deepcopy(d) for d in docs}
-
-    def all_docs(self):
-        return list(self.docs.values())
-
-    def get(self, doc_id):
-        doc = self.docs.get(doc_id)
-        return copy.deepcopy(doc) if doc else None
-
-    def update(self, doc):
-        self.docs[doc["_id"]] = copy.deepcopy(doc)
-        return doc
-
-
-@pytest.fixture
-def client(monkeypatch):
-    docs = [
-        {"_id": "config", "type": "config", "target": 3,
-         "enabled": False, "_rev": "1-x",
-         "projects": copy.deepcopy(queuelib.DEFAULT_PROJECTS)},
-        sess("a", position=10),
-        sess("b", position=20),
-        sess("c", state="running", position=0, thread_id="t-c"),
-        sess("d", state="finished", position=0, thread_id="t-d"),
-    ]
-    fake = FakeDB(docs)
-    monkeypatch.setattr(app_module, "_db", lambda: fake)
-    app_module.app.config["TESTING"] = True
-    with app_module.app.test_client() as c:
-        c.fake = fake
-        yield c
-
 
 KEY = {"x-api-key": "test-api-key-for-testing"}
 
@@ -166,7 +118,7 @@ def test_open_threads_helper():
         {"thread_id": "t2", "state": "closed"},
         {"thread_id": None, "state": "queued"},
     ]
-    import app as app_module
+    from dev_queue_web import blueprint as app_module
     assert app_module._open_threads(sessions) == {"t1"}
 
 
@@ -635,9 +587,10 @@ def test_token_reset_soonest_of_waiting_sessions():
             "2027-01-15T20:26:07Z")
 
 
-def test_token_reset_is_stored_time_in_queue_local_time():
-    # The stored reset, converted to America/Chicago and clearly
+def test_token_reset_is_stored_time_in_queue_local_time(monkeypatch):
+    # The stored reset, converted to the queue timezone and clearly
     # labelled. November is CST (UTC-6); July is CDT (UTC-5).
+    monkeypatch.setattr(queuelib, "QUEUE_TZ", "America/Chicago")
     from datetime import datetime, timezone
     assert queuelib.format_token_reset(datetime.fromtimestamp(
         queuelib._parse_iso("2026-11-19T20:26:07Z"), timezone.utc)) == \
@@ -702,7 +655,8 @@ def test_token_reset_needs_a_stored_time():
             "2027-01-15T21:30:00Z")
 
 
-def test_state_banner_in_api(client):
+def test_state_banner_in_api(client, monkeypatch):
+    monkeypatch.setattr(queuelib, "QUEUE_TZ", "America/Chicago")
     # The soonest stored reset reaches the page as the banner text,
     # and disappears once nothing waits on tokens.
     client.fake.docs["e"] = waiting(
@@ -766,6 +720,7 @@ def test_quota_requires_key(client, quota_env):
 
 def test_quota_used_pct_is_taken_directly(client, quota_env, monkeypatch):
     # percentage 49 in the row means 49% USED — never inverted.
+    monkeypatch.setattr(queuelib, "QUEUE_TZ", "America/Chicago")
     calls = []
     fake_fetch(monkeypatch, calls)
     body = client.get("/api/state", headers=KEY).get_json()["quota"]
@@ -1058,18 +1013,18 @@ def test_ordinary_queued_is_not_parked(client):
 
 # ------------------------------------------------------------ projects
 
-def test_clean_shows_project_with_example-project_default():
+def test_clean_shows_unresolvable_project_as_unknown():
     projects = queuelib.DEFAULT_PROJECTS
-    assert queuelib.clean(sess("x"), projects=projects)["project"] == "example-project"
+    assert queuelib.clean(sess("x"), projects=projects)["project"] == "unknown"
     doc = sess("y", project="project-a",
-               project_id="mcp:00000000-0000-0000-0000-000000000000",
-               project_path="/home/example/code/project-a")
+               project_id="mcp:00000000-0000-0000-0000-000000000003",
+               project_path="/srv/work/project-a")
     assert queuelib.clean(doc, projects=projects)["project"] == "project-a"
-    by_path = sess("z", project_path="/home/example/code/project-a")
+    by_path = sess("z", project_path="/srv/work/project-a")
     assert queuelib.clean(by_path, projects=projects)["project"] == "project-a"
 
 
-def test_enqueue_project-a_record_via_api(client):
+def test_enqueue_project_a_record_via_api(client):
     r = client.post("/api/enqueue", headers=KEY, json={
         "title": "probe", "brief": "list files and stop",
         "branch_slug": "probe-1", "project": "project-a",
@@ -1079,8 +1034,8 @@ def test_enqueue_project-a_record_via_api(client):
     assert body["project"] == "project-a"
     assert body["state"] == "queued"
     doc = client.fake.docs[body["id"]]
-    assert doc["project_id"] == "mcp:00000000-0000-0000-0000-000000000000"
-    assert doc["project_path"] == "/home/example/code/project-a"
+    assert doc["project_id"] == queuelib.DEFAULT_PROJECTS["project-a"]["project_id"]
+    assert doc["project_path"] == queuelib.DEFAULT_PROJECTS["project-a"]["project_path"]
     assert doc["scopes"] == ["src"]
     state = client.get("/api/state", headers=KEY).get_json()
     queued = {s["id"]: s for s in state["queued"]}
@@ -1260,7 +1215,7 @@ def test_enqueue_rejects_disabled_provider_with_reason(client):
     assert "claudeAgent" in err and "host-b" in err and "example-project" in err
 
 
-def test_enqueue_claude_on_host-a_and_cli_alias_fields(client):
+def test_enqueue_claude_on_host_a_and_cli_alias_fields(client):
     r = client.post("/api/create", headers=KEY, json={
         "title": "t", "brief_text": "b", "slug": "alias-1",
         "env": "host-a", "project_key": "example-project",

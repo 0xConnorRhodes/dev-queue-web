@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dev-queue-web"
+version = "0.1.0"
+description = "Dev session queue web: a Flask dashboard for a CouchDB-backed dev session queue, packaged as a blueprint for a shared web-tools host."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "flask>=3.0",
+    "requests>=2.34",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dev_queue_web"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

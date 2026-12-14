@@ -10,21 +10,14 @@ rules on their side.
 QUEUED = "queued"
 ACTIVE_STATES = ("launching", "running", "quota_paused")
 
-# The model registry lives in exactly one place:
-# the queue daemon/model_registry.py (the daemon imports it from its
-# own directory). This app loads it by path and re-exports its
-# names, so `queuelib.MODEL_OPTIONS`, `queuelib.provider_for` and
-# friends keep working for existing callers.
+# The model registry: this package's copy (model_registry.py). The
+# queue daemon carries its own copy of the same file. queuelib
+# re-exports the registry's names, so `queuelib.MODEL_OPTIONS`,
+# `queuelib.provider_for` and friends keep working for existing
+# callers.
 import copy
-import importlib.util as _ilu
 import os as _os
-_registry_path = _os.path.join(
-    _os.path.dirname(_os.path.abspath(__file__)), "..", "..", "..",
-    "dev_queue", "model_registry.py")
-_spec = _ilu.spec_from_file_location("dev_queue_model_registry",
-                                     _registry_path)
-_registry = _ilu.module_from_spec(_spec)
-_spec.loader.exec_module(_registry)
+from . import model_registry as _registry
 GLM_MODEL = _registry.GLM_MODEL
 GLM_MODELS = _registry.GLM_MODELS
 MUSE_MODEL = _registry.MUSE_MODEL
@@ -108,7 +101,7 @@ def project_name_for(doc, projects=None):
             return entry["name"]
         if doc.get("project_path") == entry["project_path"]:
             return entry["name"]
-    return name or "example-project"
+    return name or "unknown"
 
 
 def build_enqueue_record(sessions, *, title, brief, branch_slug,
@@ -125,7 +118,8 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
     import uuid
     from datetime import datetime, timezone
     registry = projects or {}
-    entry = registry.get(project or "example-project")
+    entry = registry.get(
+        project or (next(iter(registry)) if registry else None))
     if entry is None:
         raise ValueError(f"unknown project: {project!r} (known: "
                          + ", ".join(sorted(registry)) + ")")
@@ -589,7 +583,7 @@ def display_status(doc, now_ts=None, thread_taken=False):
     return ("finished", "")
 
 
-QUEUE_TZ = "UTC"
+QUEUE_TZ = _os.environ.get("QUEUE_TZ", "UTC")
 
 
 def token_reset(sessions):

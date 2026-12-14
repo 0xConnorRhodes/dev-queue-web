@@ -83,11 +83,7 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
     <div>
       <input id="enq-branch" placeholder="branch-slug" size="24">
       <select id="enq-project" aria-label="Project"></select>
-      <select id="enq-env" aria-label="Host">
-        <option value="host-a">host-a</option>
-        <option value="host-b">host-b</option>
-        <option value="host-c">host-c</option>
-      </select>
+      <select id="enq-env" aria-label="Host"></select>
       <select id="enq-model" aria-label="Model"></select>
       <input id="enq-scopes" placeholder="scopes, comma separated" size="24">
       <label><input type="checkbox" id="enq-exclusive"> Exclusive (runs alone in its project)</label>
@@ -225,7 +221,7 @@ function entryHtml(s, actions) {
     s.start_requested ? '<span class="badge">start requested</span>' : "",
     s.needs_input ? '<span class="badge">Needs input</span>' : "",
   ].join("");
-  const meta = [esc(s.project || "example-project"), esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
+  const meta = [esc(s.project || ""), esc(s.env), esc(s.branch), (s.scopes || []).join(", ")].filter(Boolean).join(" · ");
   const fin = (s.display_section === "finished" && s.finished_at)
     ? `<div class="meta">completed ${esc(s.finished_at)}</div>` : "";
   const agentLine = s.backend === "paseo" && s.agent_id ? `<div class="meta">paseo agent ${esc(s.agent_id)}${s.paseo_url ? ` · <a href="${esc(s.paseo_url)}" target="_blank" rel="noopener">open in Paseo</a>` : ""}</div>` : "";
@@ -257,7 +253,27 @@ function entryHtml(s, actions) {
           <div class="actions">${actions || ""}</div>`;
 }
 
+function renderEnvs(envs) {
+  const el = document.getElementById("enq-env");
+  if (envs && envs.length) {
+    let sel = el;
+    if (el.tagName !== "SELECT") {
+      sel = document.createElement("select");
+      sel.id = "enq-env"; sel.setAttribute("aria-label", "Host");
+      el.replaceWith(sel);
+    }
+    const cur = sel.value;
+    sel.innerHTML = envs.map(e => `<option value="${esc(e)}">${esc(e)}</option>`).join("");
+    if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+  } else if (el.tagName === "SELECT") {
+    const inp = document.createElement("input");
+    inp.id = "enq-env"; inp.placeholder = "host"; inp.size = 12;
+    el.replaceWith(inp);
+  }
+}
+
 function render(state) {
+  renderEnvs(state.envs);
   renderQuota(state.quota);
   const dm = document.getElementById("default-model");
   if (dm.options.length && state.default_model) dm.value = state.default_model;
