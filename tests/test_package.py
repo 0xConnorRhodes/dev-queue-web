@@ -53,6 +53,18 @@ def test_state_carries_envs_from_config_doc(client):
     assert body["envs"] == ["host-a", "host-b"]
 
 
+def test_page_renders_this_packages_template(client):
+    """Regression: the shared web-tools host mounts several blueprint
+    packages, and Flask resolves a bare "index.html" to the
+    first-registered blueprint that has one. The page must render
+    THIS package's template (the GLM token line only exists here),
+    not another package's.
+    """
+    r = client.get("/")
+    assert r.status_code == 200
+    assert b"GLM tokens:" in r.data
+
+
 def test_project_registry_seed_is_synthetic_data():
     # The seed shows the shape only: entries carry the three keys,
     # ids are synthetic, paths point nowhere personal.

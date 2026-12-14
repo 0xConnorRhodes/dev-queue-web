@@ -197,7 +197,13 @@ def _get_session(db, session_id):
 
 @bp.route("/")
 def index():
-    return render_template("index.html", api_key=API_KEY)
+    # A UNIQUE template filename, not the usual index.html: the shared
+    # web-tools host mounts several blueprint packages in one process,
+    # and Flask resolves a template name against every blueprint's
+    # folder in registration order, so a bare index.html renders
+    # whichever package registered first (all of them ship one). A
+    # name only this package uses pins the page to THIS blueprint.
+    return render_template("dev_queue.html", api_key=API_KEY)
 
 
 def _open_threads(sessions):
