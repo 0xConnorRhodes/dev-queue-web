@@ -782,6 +782,44 @@ def apply_close(doc):
     doc["failed_closeout_done"] = False
 
 
+def supersede_failed_duplicates(sessions, *, branch_slug,
+                                project=None, projects=None):
+    """Close every failed record holding `branch_slug` in
+    `project` so an enqueue can reuse the slug (the retry of a
+    failed record). The duplicate guard treats a failed record as
+    open, so a retry used to reject against its own predecessor
+    forever (sess-83221f6f454d, 2026-12-13: enqueue 400 while the
+    failed original stayed open). The enqueue paths call this
+    first and persist the closed docs in the same operation as
+    the new record; the builder's guard then passes because the
+    predecessor's state is "closed".
+
+    A failed record is superseded only when it displays as
+    failed: a quota wait still in progress displays under Running
+    (waiting for token reset) and is left alone, as is any record
+    whose display section is not failed. apply_close semantics:
+    state closed, live flags cleared, thread_settled, closeout
+    arranged. The finishes log is untouched, so the closed
+    original keeps its history. Returns the closed docs.
+    """
+    registry = projects or {}
+    entry = registry.get(
+        project or (next(iter(registry)) if registry else None))
+    target = entry["name"] if entry else project
+    closed = []
+    for s in sessions:
+        if s.get("state") != "failed" \
+                or s.get("branch_slug") != branch_slug:
+            continue
+        if target is not None and project_name_for(s, registry) != target:
+            continue
+        if display_status(s)[0] != "failed":
+            continue
+        apply_close(s)
+        closed.append(s)
+    return closed
+
+
 def apply_reorder(sessions, ordered_ids):
     """Rewrite positions for the queued entries named in ordered_ids.
 

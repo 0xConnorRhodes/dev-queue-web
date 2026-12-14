@@ -328,14 +328,24 @@ def enqueue():
         return jsonify({"error": str(e)}), 400
     if seeded and cfg.get("_id"):
         db.update(cfg)
+    sessions = _sessions(db)
+    # Retry of a failed record: the failed predecessor holding
+    # this slug is closed (superseded) in the same operation, so
+    # the enqueue no longer rejects against its own predecessor
+    # (sess-83221f6f454d, 2026-12-13). Its finishes log is
+    # preserved on the closed record.
+    project_name = (body.get("project")
+                    or body.get("project_key")
+                    or (next(iter(projects)) if projects else None))
+    failed_dups = queuelib.supersede_failed_duplicates(
+        sessions, branch_slug=branch_slug, project=project_name,
+        projects=projects)
     try:
         record = queuelib.build_enqueue_record(
-            _sessions(db), title=title, brief=brief,
+            sessions, title=title, brief=brief,
             branch_slug=branch_slug,
             env=body.get("env") or "host-a",
-            project=(body.get("project")
-                     or body.get("project_key")
-                     or (next(iter(projects)) if projects else None)),
+            project=project_name,
             scopes=scopes,
             owning_chat_id=(body.get("owning_chat_id")
                             or body.get("owning_chat")
@@ -349,6 +359,8 @@ def enqueue():
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     db.update(record)
+    for dup in failed_dups:
+        db.update(dup)
     return jsonify(queuelib.clean(record, projects=projects)), 201
 
 

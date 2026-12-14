@@ -1080,6 +1080,49 @@ def test_enqueue_duplicate_guard_is_per_project(client):
                        json=bad).status_code == 400
 
 
+def test_enqueue_retry_of_failed_record_supersedes_it(client):
+    # sess-83221f6f454d (2026-12-13): a failed record held its
+    # branch slug while it stayed open, so the retry enqueue
+    # rejected 400 against its own predecessor forever. The
+    # enqueue now supersedes the failed predecessor: closed in
+    # the same operation, finishes log preserved, new record
+    # queued under the same slug.
+    client.fake.docs["old"] = sess(
+        "old", state="failed", branch_slug="retried-slug",
+        project="project-a",
+        project_id=queuelib.DEFAULT_PROJECTS["project-a"]["project_id"],
+        project_path=queuelib.DEFAULT_PROJECTS["project-a"]["project_path"],
+        finishes=[{"at": "2026-12-13T18:49:34Z",
+                   "outcome": "auto_retry"},
+                  {"at": "2026-12-13T18:51:16Z", "outcome": "failed"}])
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "Retried", "brief": "b", "branch_slug": "retried-slug",
+        "project": "project-a", "env": "host-a"})
+    assert r.status_code == 201, r.get_json()
+    new_id = r.get_json()["id"]
+    assert client.fake.docs[new_id]["state"] == "queued"
+    old = client.fake.docs["old"]
+    assert old["state"] == "closed"
+    assert old["closed_at"]
+    assert [f["outcome"] for f in old["finishes"]] == \
+        ["auto_retry", "failed"]
+    # A failed record still waiting on a quota reset displays as
+    # running (its live thread mirrors the failed run) and is NOT
+    # superseded: the retry still rejects.
+    client.fake.docs["waits"] = sess(
+        "waits", state="failed", branch_slug="waiting-slug",
+        project="project-a",
+        project_id=queuelib.DEFAULT_PROJECTS["project-a"]["project_id"],
+        project_path=queuelib.DEFAULT_PROJECTS["project-a"]["project_path"],
+        thread_id="t-waits", thread_status="failed",
+        quota_blocked=True, quota_reset_at="2099-01-01T00:00:00Z")
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "Again", "brief": "b", "branch_slug": "waiting-slug",
+        "project": "project-a", "env": "host-a"})
+    assert r.status_code == 400
+    assert client.fake.docs["waits"]["state"] == "failed"
+
+
 def test_projects_endpoint_reads_config_doc(client):
     r = client.get("/api/projects", headers=KEY)
     assert r.status_code == 200
