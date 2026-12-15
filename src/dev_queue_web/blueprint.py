@@ -337,6 +337,23 @@ def enqueue():
     project_name = (body.get("project")
                     or body.get("project_key")
                     or (next(iter(projects)) if projects else None))
+    # Enqueue-time registration (2026-12-15): a project_path in
+    # the payload registers the named project in the live
+    # registry (the config doc's projects map, persisted here)
+    # in the same operation, so a first session for a new repo
+    # needs no registration step of its own. A known name with
+    # the same path is a no-op; with a different path it is a
+    # 400. An unknown project WITHOUT project_path still fails
+    # in the builder below, as before.
+    if body.get("project_path"):
+        try:
+            _entry, reg_changed = queuelib.register_project(
+                projects, project_name, body.get("project_path"),
+                body.get("project_remote_url"))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        if reg_changed:
+            db.update(cfg)
     failed_dups = queuelib.supersede_failed_duplicates(
         sessions, branch_slug=branch_slug, project=project_name,
         projects=projects)

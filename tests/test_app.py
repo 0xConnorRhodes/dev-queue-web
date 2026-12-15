@@ -1837,3 +1837,49 @@ def test_display_status_paseo_record_states():
         sess("p4", state="closed", **base)) == ("finished", "")
     c = queuelib.clean(sess("p5", state="finished", **base))
     assert c["display_section"] == "finished"
+
+# ----------------------- enqueue-time registration (2026-12-15)
+
+def test_enqueue_registers_unknown_project(client):
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "w-1",
+        "project": "widget", "env": "host-a",
+        "project_path": "/srv/work/widget",
+        "project_remote_url":
+            "git@github.com:0xConnorRhodes/widget.git"})
+    assert r.status_code == 201, r.get_json()
+    entry = client.fake.docs["config"]["projects"]["widget"]
+    assert entry["project_path"] == "/srv/work/widget"
+    assert entry["remote_url"] == \
+        "git@github.com:0xConnorRhodes/widget.git"
+    assert entry["project_id"].startswith("prj_")
+    doc = client.fake.docs[r.get_json()["id"]]
+    assert doc["project"] == "widget"
+    assert doc["project_id"] == entry["project_id"]
+    assert doc["project_path"] == "/srv/work/widget"
+
+
+def test_enqueue_registration_conflict_rejected(client):
+    client.fake.docs["config"]["projects"]["widget"] = {
+        "name": "widget", "project_id": "prj_0123456789abcdef",
+        "project_path": "/srv/work/widget"}
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "w-2",
+        "project": "widget", "project_path": "/srv/work/other"})
+    assert r.status_code == 400
+    assert "already registered" in r.get_json()["error"]
+    assert not [d for d in client.fake.docs.values()
+                if d.get("branch_slug") == "w-2"]
+
+
+def test_enqueue_registration_same_path_is_noop(client):
+    client.fake.docs["config"]["projects"]["widget"] = {
+        "name": "widget", "project_id": "prj_0123456789abcdef",
+        "project_path": "/srv/work/widget"}
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "w-3",
+        "project": "widget", "env": "host-a",
+        "project_path": "/srv/work/widget"})
+    assert r.status_code == 201, r.get_json()
+    entry = client.fake.docs["config"]["projects"]["widget"]
+    assert entry["project_id"] == "prj_0123456789abcdef"

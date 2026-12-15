@@ -19,6 +19,9 @@ non-legacy entries in the claudeAgent harness's model manifest:
 opus 5-5, sonnet 5-5, fable 5-2, haiku 5-5.
 """
 
+import re
+import secrets
+
 ENGINE_PI = "pi"
 ENGINE_NATIVE = "muse-native"
 
@@ -307,3 +310,76 @@ DEFAULT_PROJECTS = {
         "project_path": "/srv/work/project-b",
     },
 }
+
+# Enqueue-time project registration (2026-12-15). A caller
+# enqueueing the first session for a repo the queue has never
+# seen registers the project as part of the same enqueue, so new
+# external work enters the queue directly instead of needing a
+# registration-only session first. Registration is data: it lands
+# in the live registry (the config doc's projects map) through
+# register_project. Registry entries are permanent: there is no
+# deregistration path. (This package's DEFAULT_PROJECTS above is
+# a synthetic seed for a fresh install; the daemon's registry
+# carries the real entries, hecatoncheires included.)
+
+_PROJECT_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+
+def mint_project_id():
+    """A new project id in the form recent projects carry
+    (movie-player-web, android-podcasts): prj_ plus 16 hex
+    characters."""
+    return "prj_" + secrets.token_hex(8)
+
+
+def validate_project_name(name):
+    """A project name is a single lowercase kebab-case word:
+    lowercase letters, digits and single hyphens, no leading or
+    trailing hyphen. Raises ValueError otherwise."""
+    if not name or not _PROJECT_NAME_RE.match(name):
+        raise ValueError(
+            f"invalid project name {name!r}: a project name is "
+            "lowercase kebab-case (a-z, 0-9, single hyphens)")
+    return name
+
+
+def build_project_entry(name, project_path, remote_url=None):
+    """A registry entry with the same shape as the seeded
+    projects: name, a freshly minted project_id, the repo path on
+    the session host, and the git remote URL when the caller
+    supplied one (the daemon clones from it when the path does
+    not exist on the host yet)."""
+    validate_project_name(name)
+    if not project_path or not project_path.startswith("/"):
+        raise ValueError(
+            f"invalid project path {project_path!r}: a project "
+            "path is the absolute path of the repo on the host")
+    entry = {"name": name,
+             "project_id": mint_project_id(),
+             "project_path": project_path}
+    if remote_url:
+        entry["remote_url"] = remote_url
+    return entry
+
+
+def register_project(registry, name, project_path, remote_url=None):
+    """Register a project in a registry map (mutates the map).
+    Returns (entry, changed).
+
+    A name that is already registered with the SAME path is a
+    no-op (changed False, the existing entry returned untouched).
+    A name registered with a DIFFERENT path raises ValueError:
+    one name never silently moves to another repo. Anything else
+    is validated and added with a freshly minted project_id."""
+    validate_project_name(name)
+    existing = (registry or {}).get(name)
+    if existing is not None:
+        if existing.get("project_path") != project_path:
+            raise ValueError(
+                f"project {name!r} is already registered with "
+                f"path {existing.get('project_path')!r}; cannot "
+                f"re-register it with {project_path!r}")
+        return existing, False
+    entry = build_project_entry(name, project_path, remote_url)
+    registry[name] = entry
+    return entry, True

@@ -61,6 +61,10 @@ engine_for = _registry.engine_for
 # DEFAULT_PROJECTS (defined once in the daemon's model_registry)
 # is only the seed the doc is populated from when it has none.
 DEFAULT_PROJECTS = _registry.DEFAULT_PROJECTS
+mint_project_id = _registry.mint_project_id
+validate_project_name = _registry.validate_project_name
+build_project_entry = _registry.build_project_entry
+register_project = _registry.register_project
 
 
 def ensure_projects(cfg):
