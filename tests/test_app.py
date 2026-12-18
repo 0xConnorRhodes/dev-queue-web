@@ -1246,6 +1246,8 @@ def test_set_model_resolves_word(client):
     assert r.status_code == 200
     assert client.fake.docs["a"]["model"] == "claude-opus-5-5"
     assert client.fake.docs["a"]["provider"] == "claudeAgent"
+    # A set model is explicit: the quota fallback never touches it.
+    assert client.fake.docs["a"]["model_defaulted"] is False
 
 
 def test_enqueue_rejects_disabled_provider_with_reason(client):
@@ -1660,6 +1662,10 @@ def test_enqueue_without_model_stamps_config_default(client):
     assert r.status_code == 201
     doc = client.fake.docs[r.get_json()["id"]]
     assert doc["model"] == "zai/glm-5.3-flash"
+    # The stamp marks the model as defaulted, so the daemon's
+    # quota fallback (2026-12-18) treats the record as put on
+    # GLM by the default, not by Connor.
+    assert doc["model_defaulted"] is True
     assert client.fake.docs["config"]["default_model"] == \
         "zai/glm-5.3-flash"
     # After the default changes, the next model-less
@@ -1670,6 +1676,16 @@ def test_enqueue_without_model_stamps_config_default(client):
         "title": "t", "brief": "b", "branch_slug": "dm-2"})
     assert r.status_code == 201
     assert client.fake.docs[r.get_json()["id"]]["model"] == "zai/glm-5.4"
+
+
+def test_enqueue_with_model_word_is_explicit(client):
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "dm-1b",
+        "model": "glm flash"})
+    assert r.status_code == 201
+    doc = client.fake.docs[r.get_json()["id"]]
+    assert doc["model"] == "zai/glm-5.3-flash"
+    assert doc["model_defaulted"] is False
 
 
 def test_enqueue_with_invalid_stored_default_fails_loudly(client):

@@ -518,6 +518,10 @@ def set_model(session_id):
     return _action(session_id, queuelib.can_set_model,
                    lambda d: d.update(
                        model=model,
+                       # Connor's explicit model choice: the
+                       # record never falls over on quota like
+                       # a defaulted one.
+                       model_defaulted=False,
                        provider=queuelib.record_provider(
                            model, d.get("engine"))),
                    "set model on")

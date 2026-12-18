@@ -129,14 +129,17 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
                          + ", ".join(sorted(registry)) + ")")
     if model:
         model = resolve_model(model)
+        model_defaulted = False
     elif default_model is not None:
         # The caller read the queue config doc: its default_model
         # is the default for a model-less enqueue (an enqueue with
         # no model field at all stamps the config default). A
         # stored value that is not a registry model raises loudly.
         model = config_default_model({"default_model": default_model})
+        model_defaulted = True
     else:
         model = MUSE_MODEL
+        model_defaulted = True
     # Model is the only input: an unknown model, or one whose
     # derived provider is disabled for (env, project), is refused
     # here, before anything is written.
@@ -187,6 +190,7 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
         "owning_chat_id": owning_chat_id,
         "provider": record_provider(model, engine),
         "model": model,
+        "model_defaulted": model_defaulted,
         "engine": engine,
         "backend": backend,
         "agent_id": None,
