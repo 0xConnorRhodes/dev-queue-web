@@ -532,7 +532,7 @@ def set_model(session_id):
 @require_api_key
 def start(session_id):
     return _action(session_id, queuelib.can_start,
-                   lambda d: d.update(start_requested=True), "start")
+                   queuelib.apply_start, "start")
 
 
 @bp.route("/api/sessions/<path:session_id>/answer", methods=["POST"])

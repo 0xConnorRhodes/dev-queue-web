@@ -1993,3 +1993,46 @@ def test_enqueue_api_allows_android_on_build_host(client):
         "env": "host-b", "scopes": "apps/android/podcasts"})
     assert r.status_code == 201, r.get_json()
     assert client.fake.docs[r.get_json()["id"]]["env"] == "host-b"
+
+
+# ------------------------------------------------ launch-failed resume
+
+def _launch_failed(_id):
+    return sess(_id, state="launching", parked=True,
+                engine="muse-native", launch_failed=True,
+                fail_reason="native worker never attached",
+                native_wake_sent=True, launch_redispatches=2,
+                dispatch_wake_id="wake-event:x",
+                dispatch_delivered_at="2026-12-24T00:00:00Z")
+
+
+def test_launch_failed_resumes_to_queued(client):
+    client.fake.docs["lf"] = _launch_failed("lf")
+    assert queuelib.display_status(client.fake.docs["lf"]) == \
+        ("queued", "launch failed")
+    r = client.post("/api/sessions/lf/resume", headers=KEY, json={})
+    assert r.status_code == 200, r.get_json()
+    doc = client.fake.docs["lf"]
+    assert doc["state"] == "queued"
+    assert doc["launch_failed"] is False
+    assert doc["fail_reason"] is None
+    assert doc["parked"] is False
+    assert doc["native_wake_sent"] is False
+    assert doc["dispatch_wake_id"] is None
+
+
+def test_launch_failed_start_now(client):
+    client.fake.docs["lf"] = _launch_failed("lf")
+    r = client.post("/api/sessions/lf/start", headers=KEY, json={})
+    assert r.status_code == 200, r.get_json()
+    doc = client.fake.docs["lf"]
+    assert doc["state"] == "queued"
+    assert doc["launch_failed"] is False
+    assert doc["start_requested"] is True
+
+
+def test_plain_launching_is_not_resumable(client):
+    client.fake.docs["l"] = sess("l", state="launching",
+                                 engine="muse-native")
+    r = client.post("/api/sessions/l/resume", headers=KEY, json={})
+    assert r.status_code == 409

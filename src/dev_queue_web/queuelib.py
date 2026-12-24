@@ -530,6 +530,11 @@ def display_status(doc, now_ts=None, thread_taken=False):
         # the whole truth. ready_for_review is finished work
         # waiting on the manager's mark-done, so it shows under
         # Finished with its own sublabel.
+        if state == "launching" and doc.get("launch_failed"):
+            # The worker never attached: parked in the queue
+            # with a Resume action, labelled so it is not read
+            # as a normal launch.
+            return ("queued", "launch failed")
         if state in ("queued", "launching"):
             return ("queued", "")
         if state == "running":
@@ -674,10 +679,36 @@ def apply_park(doc):
                quota_blocked=False, quota_reset_at=None)
 
 
+def is_launch_failed(doc):
+    """A native record whose worker never attached: the daemon's
+    launch sweep left it in state launching with launch_failed
+    set and parked. It holds no worker and no work, so resume
+    and start return it to queued for a fresh dispatch. Mirrors
+    the daemon's queuelib."""
+    return (doc.get("engine") == "muse-native"
+            and doc.get("state") == "launching"
+            and bool(doc.get("launch_failed")))
+
+
+def reset_launch_failed(doc):
+    """The launch_failed -> queued transition shared by resume
+    and start: plainly queued again, unparked, with the failure
+    and every per-dispatch field cleared, so the daemon's next
+    cycle dispatches it like a new record."""
+    doc.update(state=QUEUED, parked=False, paused=False,
+               launch_failed=False, fail_reason=None, health=None,
+               native_wake_sent=False, launch_redispatches=0,
+               dispatch_wake_id=None, dispatch_delivered_at=None,
+               attached_at=None, resume_requested=False)
+
+
 def can_resume(doc):
     # Resume is unpark. A record whose resume is already in
     # flight (resume_requested set, daemon has not run yet)
     # accepts a repeat resume as a no-op success, not a 409.
+    # A launch-failed native record resumes to queued.
+    if is_launch_failed(doc):
+        return True
     return (doc.get("state") == QUEUED
             and (bool(doc.get("parked"))
                  or bool(doc.get("resume_requested"))))
@@ -687,7 +718,13 @@ def apply_resume(doc):
     """Unpark. With a live session handle (a T3 thread, or a
     Paseo agent on the paseo backend), the daemon resumes it by
     follow-up, signalled by resume_requested; without one the
-    record simply returns to normal queue eligibility."""
+    record simply returns to normal queue eligibility. A
+    launch-failed native record returns to queued with
+    launch_failed and fail_reason cleared, and the daemon
+    dispatches it again."""
+    if is_launch_failed(doc):
+        reset_launch_failed(doc)
+        return
     doc["parked"] = False
     doc["paused"] = False
     if doc.get("thread_id") or doc.get("agent_id"):
@@ -703,7 +740,16 @@ def can_set_model(doc):
 
 
 def can_start(doc):
-    return doc.get("state") == QUEUED
+    return doc.get("state") == QUEUED or is_launch_failed(doc)
+
+
+def apply_start(doc):
+    """Start now: one-shot start_requested. A launch-failed
+    native record first returns to queued (reset_launch_failed),
+    so the daemon can dispatch it."""
+    if is_launch_failed(doc):
+        reset_launch_failed(doc)
+    doc["start_requested"] = True
 
 
 def can_answer(doc):
