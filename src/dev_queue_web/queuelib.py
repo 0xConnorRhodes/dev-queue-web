@@ -35,6 +35,9 @@ config_default_model = _registry.config_default_model
 paseo_provider_model = _registry.paseo_provider_model
 validate_default_model = _registry.validate_default_model
 DEFAULT_MODEL_SEED = _registry.DEFAULT_MODEL_SEED
+ANDROID_BUILD_HOSTS = _registry.ANDROID_BUILD_HOSTS
+work_is_android = _registry.work_is_android
+android_env_refusal = _registry.android_env_refusal
 
 
 def is_quota_gated_model(model):
@@ -113,14 +116,27 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
                          owning_chat_id=None, model=None,
                          urgent=False, parked=False, exclusive=False,
                          enablement=None, projects=None,
-                         default_model=None, backend=None):
+                         default_model=None, backend=None,
+                         android_build_hosts=None):
     """A new queued session record for the enqueue form, or raise
     ValueError. Same rules as the daemon CLI's builder: the
     duplicate branch-slug guard is per project, and the record
     stores the project's resolved values. The project is resolved
-    against `projects`, the config doc's registry map."""
+    against `projects`, the config doc's registry map.
+
+    Android build capability (2026-12-23): the same rule the
+    daemon's builder enforces — Android work pinned to a host
+    outside the deployment's android_build_hosts (the config doc's
+    list, passed in by the caller) is refused here, before
+    anything is written. An absent list fails open: no fleet
+    knowledge, no refusal.
+    """
     import uuid
     from datetime import datetime, timezone
+    refusal = android_env_refusal(env, project, scopes,
+                                  supported_hosts=android_build_hosts)
+    if refusal:
+        raise ValueError(refusal)
     registry = projects or {}
     entry = registry.get(
         project or (next(iter(registry)) if registry else None))

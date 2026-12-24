@@ -372,7 +372,8 @@ def enqueue():
             exclusive=bool(body.get("exclusive")),
             backend=body.get("backend"),
             enablement=cfg.get("provider_enablement"),
-            projects=projects, default_model=default_model)
+            projects=projects, default_model=default_model,
+            android_build_hosts=cfg.get("android_build_hosts"))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     db.update(record)

@@ -1899,3 +1899,97 @@ def test_enqueue_registration_same_path_is_noop(client):
     assert r.status_code == 201, r.get_json()
     entry = client.fake.docs["config"]["projects"]["widget"]
     assert entry["project_id"] == "prj_0123456789abcdef"
+
+
+# ------------------------------------------------------------ Android build capability
+# 2026-12-23: Android dev sessions run only on the deployment's
+# Android-capable hosts. The host list is data (the queue config
+# doc's android_build_hosts, seeded by the daemon); this sanitized
+# tree names no hosts and fails the check open until the list is
+# present.
+
+def test_android_enqueue_refused_off_build_hosts():
+    projects = {"example-project": {"name": "example-project",
+                                    "project_id": "p",
+                                    "project_path": "/tmp/e"},
+                "android-podcasts": {"name": "android-podcasts",
+                                     "project_id": "p2",
+                                     "project_path": "/tmp/ap"}}
+    with pytest.raises(ValueError) as e:
+        queuelib.build_enqueue_record(
+            [], title="t", brief="b", branch_slug="cap-1",
+            env="host-a", project="android-podcasts",
+            projects=projects,
+            android_build_hosts=["host-b", "host-c"])
+    assert "host-b" in str(e.value) and "host-c" in str(e.value)
+
+
+def test_android_enqueue_accepted_on_build_host():
+    projects = {"example-project": {"name": "example-project",
+                                    "project_id": "p",
+                                    "project_path": "/tmp/e"},
+                "android-podcasts": {"name": "android-podcasts",
+                                     "project_id": "p2",
+                                     "project_path": "/tmp/ap"}}
+    record = queuelib.build_enqueue_record(
+        [], title="t", brief="b", branch_slug="cap-2",
+        env="host-b", project="android-podcasts",
+        projects=projects,
+        android_build_hosts=["host-b", "host-c"])
+    assert record["env"] == "host-b"
+
+
+def test_android_enqueue_fails_open_without_host_list():
+    projects = {"example-project": {"name": "example-project",
+                                    "project_id": "p",
+                                    "project_path": "/tmp/e"},
+                "android-podcasts": {"name": "android-podcasts",
+                                     "project_id": "p2",
+                                     "project_path": "/tmp/ap"}}
+    # No list at all: no fleet knowledge, no refusal.
+    record = queuelib.build_enqueue_record(
+        [], title="t", brief="b", branch_slug="cap-3",
+        env="host-a", project="android-podcasts", projects=projects)
+    assert record["env"] == "host-a"
+    # An explicit empty list is the same fail-open choice.
+    record = queuelib.build_enqueue_record(
+        [], title="t", brief="b", branch_slug="cap-4",
+        env="host-a", project="android-podcasts", projects=projects,
+        android_build_hosts=[])
+    assert record["env"] == "host-a"
+
+
+def test_non_android_enqueue_never_refused_by_capability():
+    projects = {"example-project": {"name": "example-project",
+                                    "project_id": "p",
+                                    "project_path": "/tmp/e"},
+                "android-podcasts": {"name": "android-podcasts",
+                                     "project_id": "p2",
+                                     "project_path": "/tmp/ap"}}
+    record = queuelib.build_enqueue_record(
+        [], title="t", brief="b", branch_slug="cap-5",
+        env="host-a", projects=projects,
+        android_build_hosts=["host-b"])
+    assert record["env"] == "host-a"
+
+
+def test_enqueue_api_refuses_android_off_build_hosts(client):
+    client.fake.docs["config"]["android_build_hosts"] = \
+        ["host-b", "host-c"]
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "cap-api-1",
+        "env": "host-a", "scopes": "apps/android/podcasts"})
+    assert r.status_code == 400
+    assert "host-b" in r.get_json()["error"]
+    assert not [d for d in client.fake.docs.values()
+                if d.get("branch_slug") == "cap-api-1"]
+
+
+def test_enqueue_api_allows_android_on_build_host(client):
+    client.fake.docs["config"]["android_build_hosts"] = \
+        ["host-b", "host-c"]
+    r = client.post("/api/enqueue", headers=KEY, json={
+        "title": "t", "brief": "b", "branch_slug": "cap-api-2",
+        "env": "host-b", "scopes": "apps/android/podcasts"})
+    assert r.status_code == 201, r.get_json()
+    assert client.fake.docs[r.get_json()["id"]]["env"] == "host-b"

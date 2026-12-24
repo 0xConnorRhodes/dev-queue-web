@@ -172,6 +172,68 @@ def record_provider(model, engine):
 DEFAULT_MODEL_SEED = GLM_MODEL
 
 
+# Hosts that support Android dev-session builds. In a deployment
+# the build-capable hosts are data: the queue config doc's
+# android_build_hosts list, seeded by the daemon from its own
+# authoritative capability set, so this sanitized copy names no
+# hosts and defaults to empty. An empty set fails the check open
+# (no refusal) until the deployment provides the list.
+ANDROID_BUILD_HOSTS = frozenset()
+
+
+def packet_e2e_apps_for_scopes(scopes):
+    """Android apps a record's scopes put under the e2e gate.
+
+    An app is named by an apps/android/<app> scope (the app
+    itself) or a scripts/android-e2e/<app> scope (its suite).
+    Shared folders under apps/android (learnings) are not apps.
+    Lives here so the Android-work classification below and every
+    copy of it parses scopes one way."""
+    apps = set()
+    for scope in scopes or []:
+        parts = [p for p in str(scope).split("/") if p]
+        if len(parts) >= 3 and parts[:2] == ["apps", "android"]:
+            apps.add(parts[2])
+        elif len(parts) >= 3 and parts[:2] == ["scripts",
+                                              "android-e2e"]:
+            apps.add(parts[2])
+    return sorted(a for a in apps if a != "learnings")
+
+
+def work_is_android(project, scopes):
+    """True when a piece of queue work is Android app work: its
+    project names an Android repo (the Android repos are named
+    android-*) or its scopes name an app under apps/android/ or
+    an e2e suite under scripts/android-e2e/."""
+    if project and str(project).startswith("android-"):
+        return True
+    return bool(packet_e2e_apps_for_scopes(scopes))
+
+
+def android_env_refusal(env, project, scopes, supported_hosts=None):
+    """The refusal for Android work pinned to a host without the
+    Android build capability, or None when the placement is fine.
+    supported_hosts is the deployment's list (the queue config
+    doc's android_build_hosts, seeded by the daemon); None falls
+    back to this module's set, which is empty here, so the check
+    fails open until the deployment provides the list."""
+    if not work_is_android(project, scopes):
+        return None
+    # None means "use this module's set"; an explicit empty list
+    # means the deployment named no Android hosts at all, so the
+    # caller has no fleet knowledge and the check fails open.
+    hosts = (ANDROID_BUILD_HOSTS if supported_hosts is None
+             else frozenset(supported_hosts))
+    if not hosts:
+        return None
+    if env in hosts:
+        return None
+    return (f"Android builds are not supported on env {env!r}: "
+            "Android dev sessions run on "
+            + ", ".join(sorted(hosts))
+            + " only; enqueue pinned to a supported host instead")
+
+
 def validate_default_model(model):
     """Canonical slug for a value proposed as the config default
     model. Accepts the same words and slugs as resolve_model;
