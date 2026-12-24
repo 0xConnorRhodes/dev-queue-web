@@ -68,14 +68,19 @@ mint_project_id = _registry.mint_project_id
 validate_project_name = _registry.validate_project_name
 build_project_entry = _registry.build_project_entry
 register_project = _registry.register_project
+backfill_release_targets = _registry.backfill_release_targets
 
 
 def ensure_projects(cfg):
     """The config doc's project registry, seeding the doc dict
-    from DEFAULT_PROJECTS when it has none. Returns the registry;
-    the caller persists the doc when it seeds on a write path."""
+    from DEFAULT_PROJECTS when it has none and backfilling the
+    release fields onto android-* entries that lack them
+    (2026-12-24, the same rule the daemon's load applies).
+    Returns the registry; the caller persists the doc when it
+    seeds or backfills on a write path."""
     if not (cfg or {}).get("projects"):
         cfg["projects"] = copy.deepcopy(DEFAULT_PROJECTS)
+    backfill_release_targets(cfg.get("projects"))
     return cfg["projects"]
 
 

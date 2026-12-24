@@ -410,7 +410,11 @@ def build_project_entry(name, project_path, remote_url=None):
     projects: name, a freshly minted project_id, the repo path on
     the session host, and the git remote URL when the caller
     supplied one (the daemon clones from it when the path does
-    not exist on the host yet)."""
+    not exist on the host yet). A project named android-* is a
+    standalone Android app repo: its entry carries release_target
+    (its own name), so registering the project registers it as a
+    releasable app (2026-12-24, mirroring the daemon's
+    model_registry)."""
     validate_project_name(name)
     if not project_path or not project_path.startswith("/"):
         raise ValueError(
@@ -419,9 +423,27 @@ def build_project_entry(name, project_path, remote_url=None):
     entry = {"name": name,
              "project_id": mint_project_id(),
              "project_path": project_path}
+    if name.startswith("android-"):
+        entry["release_target"] = name
     if remote_url:
         entry["remote_url"] = remote_url
     return entry
+
+
+def backfill_release_targets(registry):
+    """Stamp release_target onto every android-* entry that lacks
+    it (mutates the map). Returns True when anything changed.
+    Same rule as the daemon's model_registry (2026-12-24): the
+    release fields backfill mechanically for android-* entries on
+    the first load that knows them."""
+    changed = False
+    for name, entry in (registry or {}).items():
+        if name.startswith("android-") \
+                and isinstance(entry, dict) \
+                and not entry.get("release_target"):
+            entry["release_target"] = name
+            changed = True
+    return changed
 
 
 def register_project(registry, name, project_path, remote_url=None):
