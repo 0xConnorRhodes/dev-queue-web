@@ -364,6 +364,8 @@ def clean(doc, thread_taken=False, projects=None):
         "engine": doc.get("engine") or "pi",
         "brief": doc.get("brief", ""),
         "worker_status": doc.get("worker_status"),
+        "health": doc.get("health"),
+        "launch_started_at": doc.get("launch_started_at"),
         "status_log": doc.get("status_log") or [],
         "review_rounds": doc.get("review_rounds", 0),
         "review_log": doc.get("review_log") or [],
@@ -540,7 +542,20 @@ def display_status(doc, now_ts=None, thread_taken=False):
             # with a Resume action, labelled so it is not read
             # as a normal launch.
             return ("queued", "launch failed")
-        if state in ("queued", "launching"):
+        if state == "launching":
+            # The pre-attach state shows in the Running section
+            # (2026-12-25, mirroring the daemon's queuelib): the
+            # queued listing is built from state "queued", so a
+            # launching record shown as "queued" here appeared
+            # in NO listing at all, and an unattached launch was
+            # invisible until its record was queried by id. The
+            # sublabel keeps the state name, plus the health
+            # reason the daemon persisted when one exists.
+            reason = (doc.get("health") or {}).get("reason")
+            if reason:
+                return ("running", f"launching: {reason}")
+            return ("running", "launching")
+        if state == "queued":
             return ("queued", "")
         if state == "running":
             return ("running", "working")
