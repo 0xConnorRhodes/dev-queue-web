@@ -801,16 +801,26 @@ def can_unreview(doc):
 
 
 def can_close(doc, thread_taken=False):
-    """Close is for records shown in the Failed section, plus
-    one repair case: a record already closed by a thinner write
-    whose thread closeout was never arranged (see
-    closeout_unarranged) can be closed again, and the second
-    close arranges the closeout the first one skipped. A
-    record whose closeout is arranged or done cannot be
-    closed again. A thread already gone still closes: nothing
-    here reads T3."""
+    """Close is for records shown in the Failed, Finished, or
+    Reviewed sections, plus one repair case: a record already
+    closed by a thinner write whose thread closeout was never
+    arranged (see closeout_unarranged) can be closed again, and
+    the second close arranges the closeout the first one
+    skipped.
+
+    Reviewed is not a separate display section: it is the
+    reviewed subset of the Finished section (reviewed_at set),
+    and its records may still be in state finished or may
+    already be in state closed from the reviewed close. Both
+    remain closable while they are shown there, even when a
+    closeout is already arranged or done: this close is the
+    manager clear, and apply_close stamps thread_settled so
+    the record leaves the section. A record whose thread is
+    settled is hidden instead of shown, so it is not closable
+    again through the section rule. A thread already gone
+    still closes: nothing here reads T3."""
     return (display_status(doc, thread_taken=thread_taken)[0]
-            == "failed" or closeout_unarranged(doc))
+            in ("failed", "finished") or closeout_unarranged(doc))
 
 
 def closeout_unarranged(doc):
