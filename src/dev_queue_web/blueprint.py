@@ -46,7 +46,7 @@ bp = Blueprint("dev_queue_web", __name__,
 # serves. The host deploys this package by fast-forwarding a
 # serving clone and restarting, so the header is the live version
 # signal: `curl -I` the page and compare with the repo.
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 @bp.after_request
@@ -217,6 +217,28 @@ def _open_threads(sessions):
             and s.get("state") not in ("closed", "cancelled")}
 
 
+# The sections the bulk clear names. Reviewed is the reviewed
+# subset of the Finished display section (reviewed_at set),
+# exactly as /api/state splits it.
+CLEAR_SECTIONS = ("failed", "finished", "reviewed")
+
+
+def _in_section(cleaned, section):
+    """The one membership test for a display section, shared by
+    /api/state and the bulk clear, so the two can never drift.
+    Takes an already-shaped record (queuelib.clean output).
+    """
+    if section == "failed":
+        return cleaned["display_section"] == "failed"
+    if section == "finished":
+        return (cleaned["display_section"] == "finished"
+                and not cleaned.get("reviewed_at"))
+    if section == "reviewed":
+        return (cleaned["display_section"] == "finished"
+                and bool(cleaned.get("reviewed_at")))
+    return False
+
+
 @bp.route("/api/state", methods=["GET"])
 @require_api_key
 def state():
@@ -237,13 +259,10 @@ def state():
     # regardless of any reviewed_at mark: nothing auto-hides
     # them; they leave only when closed or retried (both close
     # the record, which then displays as a finished round).
-    failed = [s for s in sessions
-              if s["display_section"] == "failed"]
+    failed = [s for s in sessions if _in_section(s, "failed")]
     failed.sort(key=lambda s: s.get("finished_at") or "",
                 reverse=True)
-    finished = [s for s in sessions
-                if s["display_section"] == "finished"
-                and not s.get("reviewed_at")]
+    finished = [s for s in sessions if _in_section(s, "finished")]
     finished.sort(key=lambda s: s.get("finished_at") or "",
                   reverse=True)
     # Reviewed is the operator's manual layer on finished records: a
@@ -252,9 +271,7 @@ def state():
     # closes a state-finished reviewed record and wakes the owning
     # chat to settle and archive the thread, so a reviewed record
     # shows here only until that poll lands. Newest review first.
-    reviewed = [s for s in sessions
-                if s["display_section"] == "finished"
-                and s.get("reviewed_at")]
+    reviewed = [s for s in sessions if _in_section(s, "reviewed")]
     reviewed.sort(key=lambda s: s.get("reviewed_at") or "",
                   reverse=True)
     reset = queuelib.token_reset(sessions)
@@ -480,6 +497,58 @@ def _action(session_id, guard, apply_fn, verb):
     db.update(doc)
     cfg = db.get("config") or {}
     return jsonify(queuelib.clean(doc, projects=cfg.get("projects")))
+
+
+@bp.route("/api/sessions/clear", methods=["POST"])
+@require_api_key
+def clear_section():
+    """Bulk clear: one call closes every record the display rules
+    show in a named section.
+
+    Body: {"section": "finished" | "reviewed" | "failed"}. The
+    server selects the records itself from the same display rules
+    /api/state uses (the client sends no id list), then applies the
+    existing close semantics per record: the can_close guard and
+    apply_close from queuelib. A record the guard refuses (a closed
+    record that is the only tracker of a live thread, say) is
+    skipped, never closed out from under live work. This route only
+    writes records — apply_close stamps thread_settled, so every
+    closed record leaves /api/state on the very next read — and it
+    never waits for any daemon settle. One request covers a
+    section of a few hundred records in seconds.
+    """
+    body = request.get_json(force=True, silent=True) or {}
+    section = body.get("section")
+    if section not in CLEAR_SECTIONS:
+        return jsonify({"error": "section must be one of: "
+                                 + ", ".join(CLEAR_SECTIONS)}), 400
+    db = _db()
+    raw = _sessions(db)
+    taken = _open_threads(raw)
+    cfg = db.get("config") or {}
+    projects = cfg.get("projects")
+    selected = []
+    for doc in raw:
+        view = queuelib.clean(doc, thread_taken=doc.get("thread_id")
+                              in taken, projects=projects)
+        if _in_section(view, section):
+            selected.append(doc)
+    closed = 0
+    skip_reasons = {}
+    for doc in selected:
+        thread_taken = doc.get("thread_id") in taken
+        if not queuelib.can_close(doc, thread_taken=thread_taken):
+            shows_as = queuelib.display_status(
+                doc, thread_taken=thread_taken)[0]
+            reason = f"guard refused: displays as {shows_as}"
+            skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
+            continue
+        queuelib.apply_close(doc)
+        db.update(doc)
+        closed += 1
+    return jsonify({"section": section, "closed": closed,
+                    "skipped": sum(skip_reasons.values()),
+                    "skip_reasons": skip_reasons})
 
 
 @bp.route("/api/sessions/<path:session_id>/park", methods=["POST"])

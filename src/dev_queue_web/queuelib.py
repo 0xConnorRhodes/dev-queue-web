@@ -509,6 +509,15 @@ def display_status(doc, now_ts=None, thread_taken=False):
     closed rounds showed running off one live thread). A pending
     token wait is decided before this rule either way.
 
+    A closed record with no thread at all is hidden (2026-12-25):
+    its closeout bookkeeping (thread_settled, failed_closeout_done)
+    can never complete — there is no thread for the daemon to
+    settle — so unfinished bookkeeping must not pin a closed record
+    in a section. The same holds for a closed record whose thread
+    is already settled, whatever its closeout flags say. Only a
+    closed record that still owns a thread mirror shows as a
+    finished round (or, sole tracker of a live thread, as running).
+
     Returns (section, sublabel): section is "queued", "running",
     "failed", "finished", or "hidden". A dead failed session
     shows under "failed" (not Finished) until the operator closes it
@@ -531,6 +540,13 @@ def display_status(doc, now_ts=None, thread_taken=False):
     if doc.get("thread_settled"):
         return ("hidden", "")
     if state == "cancelled":
+        return ("hidden", "")
+    if state == "closed" and not doc.get("thread_id"):
+        # Closed with no thread: the closeout can never complete
+        # (nothing to settle), so the round is done. The 2026-12-25
+        # pileup: 151 Finished + 24 Reviewed records sat in their
+        # sections only because failed_closeout_done was still
+        # False, and re-closing them changed nothing visible.
         return ("hidden", "")
     if doc.get("engine") == "muse-native":
         # Native sessions have no T3 thread: the record state is
@@ -831,9 +847,10 @@ def can_close(doc, thread_taken=False):
     closeout is already arranged or done: this close is the
     manager clear, and apply_close stamps thread_settled so
     the record leaves the section. A record whose thread is
-    settled is hidden instead of shown, so it is not closable
-    again through the section rule. A thread already gone
-    still closes: nothing here reads T3."""
+    settled — or which has no thread at all — is hidden instead
+    of shown (its closeout can never block it anywhere), so it
+    is not closable again through the section rule. A thread
+    already gone still closes: nothing here reads T3."""
     return (display_status(doc, thread_taken=thread_taken)[0]
             in ("failed", "finished") or closeout_unarranged(doc))
 

@@ -1849,8 +1849,13 @@ def test_display_status_paseo_record_states():
         sess("p2", state="finished", **base)) == ("finished", "")
     assert queuelib.display_status(
         sess("p3", state="failed", **base)) == ("failed", "failed")
+    # Closed with no thread: hidden (2026-12-25 rule); a closed
+    # round that still owns a mirror shows as a finished round.
     assert queuelib.display_status(
-        sess("p4", state="closed", **base)) == ("finished", "")
+        sess("p4", state="closed", **base)) == ("hidden", "")
+    assert queuelib.display_status(
+        sess("p4b", state="closed", thread_id="mcp:p1",
+             thread_status="completed", **base)) == ("finished", "")
     c = queuelib.clean(sess("p5", state="finished", **base))
     assert c["display_section"] == "finished"
 
