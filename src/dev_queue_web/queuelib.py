@@ -213,6 +213,7 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
         "model": model,
         "model_defaulted": model_defaulted,
         "engine": engine,
+        "origin": "chat",
         "backend": backend,
         "agent_id": None,
         "workspace_id": None,
@@ -326,6 +327,7 @@ def clean(doc, thread_taken=False, projects=None):
         "project_path": doc.get("project_path"),
         "env": doc.get("env", ""),
         "state": doc.get("state", ""),
+        "origin": doc.get("origin") or "chat",
         "parked": bool(doc.get("parked")),
         "resume_requested": bool(doc.get("resume_requested")),
         "position": doc.get("position", 0),
@@ -354,6 +356,7 @@ def clean(doc, thread_taken=False, projects=None):
         "display_label": sublabel,
         "model": doc.get("model") or MUSE_MODEL,
         "model_label": model_label(doc.get("model")),
+        "worktree_ready_at": doc.get("worktree_ready_at"),
         # Provider is derived from model + engine, never read
         # from the stored field: a native record shaped from a
         # stale stored "pi" must not display as a Pi session.
@@ -572,7 +575,14 @@ def display_status(doc, now_ts=None, thread_taken=False):
                 return ("running", f"launching: {reason}")
             return ("running", "launching")
         if state == "queued":
-            return ("queued", "")
+            # No native gate exists (2026-12-26): the sublabel
+            # says what the record waits on — never a target or
+            # a queue position.
+            if not doc.get("worktree_ready_at"):
+                return ("queued", "preparing worktree")
+            if doc.get("origin") == "daemon":
+                return ("queued", "awaiting dispatch")
+            return ("queued", "worktree ready")
         if state == "running":
             return ("running", "working")
         if state == "ready_for_review":
@@ -760,6 +770,10 @@ def apply_resume(doc):
     dispatches it again."""
     if is_launch_failed(doc):
         reset_launch_failed(doc)
+        # The daemon re-dispatches: the owning turn is gone
+        # (that is why the record is being resumed by hand), so
+        # the dispatch wake path owns the respawn.
+        doc["origin"] = "daemon"
         return
     doc["parked"] = False
     doc["paused"] = False

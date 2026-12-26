@@ -313,43 +313,19 @@ def test_set_target(client):
     assert r.status_code == 400
 
 
-def test_set_native_target(client):
-    # Unset in the config doc: the state payload reports the
-    # daemon's default (10, DEFAULT_NATIVE_TARGET in dev_queue.py).
+def test_no_native_target_in_payload_or_config(client):
+    # Native sessions hold no concurrency target (2026-12-26):
+    # the payload does not report one and the config endpoint
+    # does not accept one. A stale native_target on the config
+    # doc (from before the removal) is dead data, never served.
+    client.fake.docs["config"]["native_target"] = 7
     body = client.get("/api/state", headers=KEY).get_json()
-    assert body["native_target"] == 10
+    assert "native_target" not in body
     r = client.post("/api/config", headers=KEY,
                     json={"native_target": 4})
-    assert r.status_code == 200 and r.get_json()["native_target"] == 4
-    assert client.fake.docs["config"]["native_target"] == 4
-    body = client.get("/api/state", headers=KEY).get_json()
-    assert body["native_target"] == 4
-    # The settable range is 1..50: both ends accepted, just
-    # outside either end rejected.
-    r = client.post("/api/config", headers=KEY,
-                    json={"native_target": 50})
-    assert r.status_code == 200 and r.get_json()["native_target"] == 50
-    r = client.post("/api/config", headers=KEY,
-                    json={"native_target": 51})
-    assert r.status_code == 400
-    r = client.post("/api/config", headers=KEY,
-                    json={"native_target": 0})
-    assert r.status_code == 400
-    r = client.post("/api/config", headers=KEY,
-                    json={"native_target": -1})
-    assert r.status_code == 400
-
-
-def test_native_target_independent_of_target(client):
-    r = client.post("/api/config", headers=KEY,
-                    json={"native_target": 1})
-    body = r.get_json()
-    assert body["native_target"] == 1 and body["target"] == 3
-    r = client.post("/api/config", headers=KEY, json={"target": 7})
-    body = r.get_json()
-    assert body["target"] == 7 and body["native_target"] == 1
-    assert client.fake.docs["config"]["target"] == 7
-    assert client.fake.docs["config"]["native_target"] == 1
+    assert r.status_code == 200
+    assert "native_target" not in r.get_json()
+    assert client.fake.docs["config"]["native_target"] == 7
 
 
 def test_state_sequential_rounds_on_one_branch(client):
@@ -1346,8 +1322,17 @@ def native_sess(_id, state="running", **kw):
 
 
 def test_display_status_native_states():
+    # A queued chat-originated record labels what it waits on
+    # (the worker spawn), never a target or a queue position.
     assert queuelib.display_status(native_sess("n", state="queued")) == \
-        ("queued", "")
+        ("queued", "preparing worktree")
+    assert queuelib.display_status(native_sess(
+        "n", state="queued", worktree_ready_at="2026-12-26T10:00:00Z")) == \
+        ("queued", "worktree ready")
+    assert queuelib.display_status(native_sess(
+        "n", state="queued", origin="daemon",
+        worktree_ready_at="2026-12-26T10:00:00Z")) == \
+        ("queued", "awaiting dispatch")
     assert queuelib.display_status(native_sess("n", state="running")) == \
         ("running", "working")
     assert queuelib.display_status(

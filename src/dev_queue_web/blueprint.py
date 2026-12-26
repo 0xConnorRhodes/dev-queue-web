@@ -282,7 +282,6 @@ def state():
     return jsonify({
         "envs": sorted(cfg.get("envs") or []),
         "target": cfg.get("target", 3),
-        "native_target": cfg.get("native_target", 10),
         "enabled": bool(cfg.get("enabled")),
         "default_model": queuelib.config_default_model(cfg),
         "models": queuelib.models_payload(),
@@ -412,11 +411,6 @@ def set_config():
         if target < 0 or target > 10:
             return jsonify({"error": "target must be 0..10"}), 400
         cfg["target"] = target
-    if "native_target" in body:
-        native_target = int(body["native_target"])
-        if native_target < 1 or native_target > 50:
-            return jsonify({"error": "native_target must be 1..50"}), 400
-        cfg["native_target"] = native_target
     if "enabled" in body:
         cfg["enabled"] = bool(body["enabled"])
     if "default_model" in body:
@@ -427,7 +421,6 @@ def set_config():
             return jsonify({"error": str(e)}), 400
     db.update(cfg)
     return jsonify({"target": cfg.get("target"),
-                    "native_target": cfg.get("native_target"),
                     "enabled": bool(cfg.get("enabled")),
                     "default_model": cfg.get("default_model")})
 

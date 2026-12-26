@@ -60,12 +60,7 @@ work is complete. Reviewed means the operator has checked it over. Settled sessi
     <input type="number" id="target" min="0" max="10">
     <button id="save-target">Set</button>
   </span>
-  <span>Native sessions target:
-    <input type="number" id="native-target" min="1" max="50">
-    <button id="save-native-target">Set</button>
-    <span id="native-count"></span>
-    <span class="meta">Native target changes take effect on the daemon's next cycle.</span>
-  </span>
+  <span id="native-count" class="meta"></span>
   <span>Default model:
     <select id="default-model" aria-label="Default model"></select>
   </span>
@@ -278,10 +273,12 @@ function render(state) {
   const dm = document.getElementById("default-model");
   if (dm.options.length && state.default_model) dm.value = state.default_model;
   document.getElementById("target").value = state.target;
-  document.getElementById("native-target").value = state.native_target;
+  // Native sessions hold no target (2026-12-26): the agent
+  // who enqueues one spawns its worker itself. The count is a
+  // plain count, never "N / target".
   document.getElementById("native-count").textContent =
     "Muse sessions: " + state.running.filter(s => s.engine === "muse-native").length
-    + " / " + state.native_target;
+    + " (no cap)";
   document.getElementById("enabled-label").textContent = state.enabled ? "enabled" : "disabled";
   const tgl = document.getElementById("toggle-enabled");
   tgl.textContent = state.enabled ? "Disable" : "Enable";
@@ -409,10 +406,6 @@ async function load(fresh) {
 document.getElementById("save-target").onclick = async () => {
   const v = parseInt(document.getElementById("target").value, 10);
   await api("api/config", {target: v}); load();
-};
-document.getElementById("save-native-target").onclick = async () => {
-  const v = parseInt(document.getElementById("native-target").value, 10);
-  await api("api/config", {native_target: v}); load();
 };
 document.getElementById("refresh").onclick = () => load(true);
 const enqModel = document.getElementById("enq-model");
