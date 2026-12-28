@@ -1226,14 +1226,61 @@ def test_set_model_resolves_word(client):
     assert client.fake.docs["a"]["model_defaulted"] is False
 
 
-def test_enqueue_rejects_disabled_provider_with_reason(client):
+def test_enqueue_accepts_disabled_table_combo(client):
+    # Provider enablement is gone (2026-12-28): the (env, project)
+    # table that refused claudeAgent for host-b/example-project was
+    # stale data; provider availability is discovered at launch.
+    # A Claude model enqueues for that combination now.
     r = client.post("/api/enqueue", headers=KEY, json={
         "title": "t", "brief": "b", "branch_slug": "dis-1",
         "env": "host-b", "project": "example-project",
         "model": "claude-opus-5-5"})
-    assert r.status_code == 400
-    err = r.get_json()["error"]
-    assert "claudeAgent" in err and "host-b" in err and "example-project" in err
+    assert r.status_code == 201
+    doc = client.fake.docs[r.get_json()["id"]]
+    assert doc["provider"] == "claudeAgent"
+
+
+def test_build_enqueue_accepts_any_model_any_env_project():
+    # Enablement removed (2026-12-28): any registry model validates
+    # for any (env, project), including combinations the seeded
+    # table refused and combinations it never named. The provider
+    # still derives from the model, unchanged.
+    from dev_queue_web import model_registry
+    projects = {"example-project": {"name": "example-project",
+                                    "project_id": "p",
+                                    "project_path": "/tmp/e"},
+                "project-b": {"name": "project-b",
+                              "project_id": "p2",
+                              "project_path": "/tmp/pb"}}
+    for model in model_registry.MODELS:
+        for env, project in (("host-a", "example-project"),
+                             ("host-b", "example-project"),
+                             ("host-c", "example-project"),
+                             ("host-b", "project-b")):
+            rec = queuelib.build_enqueue_record(
+                [], title="t", brief="b", branch_slug="x-any",
+                env=env, project=project, model=model,
+                projects=projects)
+            assert rec["model"] == model
+            assert rec["provider"] == model_registry.provider_for(model)
+
+
+def test_validate_model_rejects_unknown_naming_valid():
+    # The one remaining model check: validate_model rejects a model
+    # that is not in the registry, naming the valid models, and
+    # returns the derived provider for anything it accepts.
+    from dev_queue_web import model_registry
+    try:
+        model_registry.validate_model("gpt-9", "host-a", "example-project")
+        raise AssertionError("expected ValueError")
+    except ValueError as e:
+        assert "model must be one of" in str(e)
+        assert "gpt-9" in str(e)
+        assert "claude-opus-5-5" in str(e)
+    for model in model_registry.MODELS:
+        assert model_registry.validate_model(
+            model, "host-b", "example-project") \
+            == model_registry.provider_for(model)
 
 
 def test_enqueue_claude_on_host_a_and_cli_alias_fields(client):

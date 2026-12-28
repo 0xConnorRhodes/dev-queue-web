@@ -387,7 +387,6 @@ def enqueue():
             parked=bool(body.get("parked")),
             exclusive=bool(body.get("exclusive")),
             backend=body.get("backend"),
-            enablement=cfg.get("provider_enablement"),
             projects=projects, default_model=default_model,
             android_build_hosts=cfg.get("android_build_hosts"))
     except ValueError as e:

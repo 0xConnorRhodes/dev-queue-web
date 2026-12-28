@@ -274,7 +274,7 @@ function render(state) {
   if (dm.options.length && state.default_model) dm.value = state.default_model;
   document.getElementById("target").value = state.target;
   // Native sessions hold no target (2026-12-26): the agent
-  // who enqueues one spawns its worker itself. The count is a
+  // enqueuing one runs its worker itself. The count is a
   // plain count, never "N / target".
   document.getElementById("native-count").textContent =
     "Muse sessions: " + state.running.filter(s => s.engine === "muse-native").length

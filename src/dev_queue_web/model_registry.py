@@ -238,9 +238,7 @@ def validate_default_model(model):
     """Canonical slug for a value proposed as the config default
     model. Accepts the same words and slugs as resolve_model;
     raises ValueError naming the accepted words for anything the
-    registry does not know. Provider enablement is NOT checked
-    here: the default is global, and each enqueue validates the
-    resolved model against its own (env, project) as before."""
+    registry does not know."""
     return resolve_model(model)
 
 
@@ -268,81 +266,19 @@ def models_payload():
             for m, label, prov in MODEL_OPTIONS]
 
 
-# Provider enablement per (env, project). Stored on the queue
-# config doc as provider_enablement: {"<env>:<project>": [providers]},
-# which overrides these seeded defaults per key. The seeds below
-# are synthetic examples showing the shape: an install replaces
-# them on the config doc, and the doc wins over the seed wherever
-# both exist.
-DEFAULT_PROVIDER_ENABLEMENT = {
-    "host-a:example-project": [PI, CLAUDE_AGENT],
-    "host-a:project-b": [PI, CLAUDE_AGENT],
-    "host-b:example-project": [PI],
-    "host-c:example-project": [PI],
-}
-
-
-def _enablement_table(enablement=None):
-    table = {k: list(v) for k, v in DEFAULT_PROVIDER_ENABLEMENT.items()}
-    if enablement:
-        for key, providers in enablement.items():
-            table[key] = list(providers)
-    return table
-
-
-def provider_enabled(env, project, provider, enablement=None):
-    table = _enablement_table(enablement)
-    key = f"{env}:{project}"
-    if key in table:
-        return provider in table[key]
-    # No seeded or stored entry: pi is the generic instance every
-    # host has served historically; anything else is not assumed.
-    return provider == PI
-
-
-def disabled_reason(env, project, provider):
-    return (f"provider {provider} is disabled for env {env} "
-            f"project {project}")
-
-
-def validate_model(model, env, project, enablement=None):
-    """Raise ValueError for an unknown model (naming the valid
-    models) or a model whose derived provider is disabled for
-    (env, project) (naming provider, env and project)."""
+def validate_model(model, env, project):
+    """Raise ValueError for an unknown model, naming the valid
+    models. This is the only enqueue-time model check: provider
+    availability is NOT validated here. Since the 2026-12-11
+    Paseo cutover a provider belongs to the host's Paseo daemon,
+    not to an (env, project) pair, and availability is discovered
+    at launch; a combination that cannot be served fails its own
+    session visibly instead of being refused here by a table."""
     if model not in MODELS:
         raise ValueError("model must be one of: "
                          + ", ".join(sorted(MODELS))
                          + f"; got {model!r}")
-    provider = provider_for(model)
-    if provider is None:
-        # Native model: no T3 provider exists for it, so provider
-        # enablement neither applies nor may reject it.
-        return None
-    if not provider_enabled(env, project, provider, enablement):
-        raise ValueError(disabled_reason(env, project, provider))
-    return provider
-
-
-def is_provider_disabled_error(error_text, provider=None):
-    """Whether a launch error says a provider instance is disabled."""
-    text = (error_text or "").lower()
-    if "disabled" not in text:
-        return False
-    if provider and provider.lower() not in text and "provider" not in text and "instance" not in text:
-        return False
-    return "provider" in text or "instance" in text or (provider and provider.lower() in text)
-
-
-def disable_provider(enablement, env, project, provider):
-    """A copy of the enablement table (seeded defaults merged with
-    any stored overrides) with provider removed for (env, project)."""
-    table = _enablement_table(enablement)
-    key = f"{env}:{project}"
-    current = table.get(key)
-    if current is None:
-        current = [PI, CLAUDE_AGENT]
-    table[key] = [p for p in current if p != provider]
-    return table
+    return provider_for(model)
 
 
 # Named-project registry seed (2026-12-02). The live registry is

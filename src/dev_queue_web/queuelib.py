@@ -25,9 +25,6 @@ MODEL_OPTIONS = _registry.MODEL_OPTIONS
 MODELS = _registry.MODELS
 MODEL_PROVIDERS = _registry.MODEL_PROVIDERS
 CLAUDE_MODELS = _registry.CLAUDE_MODELS
-DEFAULT_PROVIDER_ENABLEMENT = _registry.DEFAULT_PROVIDER_ENABLEMENT
-provider_enabled = _registry.provider_enabled
-disabled_reason = _registry.disabled_reason
 validate_model = _registry.validate_model
 resolve_model = _registry.resolve_model
 models_payload = _registry.models_payload
@@ -120,7 +117,7 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
                          env="host-a", project=None, scopes=None,
                          owning_chat_id=None, model=None,
                          urgent=False, parked=False, exclusive=False,
-                         enablement=None, projects=None,
+                         projects=None,
                          default_model=None, backend=None,
                          android_build_hosts=None):
     """A new queued session record for the enqueue form, or raise
@@ -161,10 +158,10 @@ def build_enqueue_record(sessions, *, title, brief, branch_slug,
     else:
         model = MUSE_MODEL
         model_defaulted = True
-    # Model is the only input: an unknown model, or one whose
-    # derived provider is disabled for (env, project), is refused
-    # here, before anything is written.
-    validate_model(model, env, entry["name"], enablement)
+    # Model is the only input: an unknown model is refused here,
+    # before anything is written. Provider availability is
+    # discovered at launch, not validated against a table.
+    validate_model(model, env, entry["name"])
     engine = engine_for(model)
     if backend is not None and backend not in ("t3", "paseo"):
         raise ValueError(f"unknown backend: {backend!r} "

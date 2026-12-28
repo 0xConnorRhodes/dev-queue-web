@@ -53,9 +53,9 @@ code:
   `model_registry.py`, which ships synthetic examples only.
 - `envs`: the host names the enqueue form offers. The form renders
   whatever this list carries, or a text input when it is empty.
-- `provider_enablement` and `default_model`: per (env, project)
-  provider enablement and the queue-wide default model, seeded from
-  the same registry module and overridden on the document.
+- `default_model`: the queue-wide default model for enqueues with
+  no model of their own, seeded from the same registry module and
+  overridden on the document.
 
 ## Tests
 
